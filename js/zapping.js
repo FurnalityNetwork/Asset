@@ -171,7 +171,7 @@ async function loadZappingData() {
   }
 }
 
-// Section 2 : Antennes En Direct -> redirection vers watch.html?live=<id>
+// Section 2 : Cartes des chaînes épurées (logo seul, redirection vers watch.html?live=<id>)
 function renderChannels(items) {
   const tvGrid = document.getElementById("tv-channels-grid");
   const radioGrid = document.getElementById("radio-channels-grid");
@@ -187,39 +187,26 @@ function renderChannels(items) {
     const isActive = status === "TRUE";
     const colorValue = getChannelColor(item.nom);
     const hasLink = isActive && isFilled(item.stream_url);
-    const isRadio = item.role === "RDO";
 
     const card = document.createElement(hasLink ? "a" : "div");
     if (hasLink) {
       card.href = `watch.html?live=${encodeURIComponent(item.id)}`;
+      card.title = item.nom;
     }
 
-    card.className = `bbc-channel-card p-5 ${
+    card.className = `bbc-channel-card ${
       hasLink ? "cursor-pointer" : "opacity-55 grayscale cursor-not-allowed"
     }`;
     card.style.setProperty("--channel-color", colorValue);
 
     card.innerHTML = `
-      <div class="flex items-center justify-between gap-2 mb-4">
-        ${hasLink
-          ? `<span class="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#c8102e]">
-               <span class="bbc-live-dot" aria-hidden="true"></span>En direct
-             </span>`
-          : `<span class="text-[11px] font-bold uppercase tracking-wider text-[#737373]">Hors antenne</span>`
-        }
-        ${hasLink ? `<i data-lucide="${isRadio ? "headphones" : "play"}" width="14" height="14" class="text-[#525252]"></i>` : ""}
-      </div>
-      <div class="h-12 w-full flex items-center justify-center my-1">
+      <div class="h-12 w-full flex items-center justify-center">
         <img
           src="${esc(item.logo)}"
           alt="${esc(item.nom)}"
           class="max-h-full max-w-full object-contain"
           onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-xs font-bold text-black\\'>${esc(item.nom)}</span>';"
         />
-      </div>
-      <div class="mt-4 pt-3 border-t border-[#f0f0f0] flex items-center justify-between gap-2">
-        <span class="text-xs font-bold text-black truncate">${esc(item.nom)}</span>
-        ${hasLink ? `<span class="bbc-channel-cta px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-[#f8f8f8] text-black transition-colors">${isRadio ? "Écouter" : "Regarder"}</span>` : ""}
       </div>
     `;
 
@@ -343,6 +330,7 @@ function buildUniqueSeriesList(shows) {
   };
 }
 
+// Vignettes des programmes : affiche uniquement l'affiche du programme (show.image)
 function createShowCardElement(show, broadcaster, stat, options = {}) {
   const { extraClass = "", onWhite = false } = options;
   const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
@@ -357,11 +345,6 @@ function createShowCardElement(show, broadcaster, stat, options = {}) {
     ${isFilled(show.image) ? `
       <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
         <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy" />
-        ${broadcaster && isFilled(broadcaster.logo) ? `
-          <span class="bbc-show-bug">
-            <img src="${esc(broadcaster.logo)}" alt="${esc(broadcaster.nom)}" class="h-4 w-auto object-contain" />
-          </span>
-        ` : ""}
         <span class="bbc-show-play-tag" aria-hidden="true">
           <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
         </span>
