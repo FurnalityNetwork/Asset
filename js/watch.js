@@ -4,6 +4,7 @@ const CHANNEL_COLOR_VARS = {
   "Music Video Channel": "--sos-primary",
   "Direct 9": "--sos-primary",
   "Furnality News": "--sos-primary",
+  "NEWS": "--sos-primary",
   "Furnality Radio": "--rdo-primary",
   "Streaming Game FR": "--sgfr-primary",
   "Stream Animation Zone": "--saz-primary",
@@ -540,7 +541,7 @@ function renderError(message) {
       <div class="aspect-video w-full bg-gray-50 border border-gray-200 flex flex-col items-center justify-center gap-3 text-center p-8">
         <i data-lucide="alert-circle" class="w-10 h-10 text-[#c8102e]"></i>
         <p class="text-sm text-gray-600 font-mono">${esc(message)}</p>
-        <a href="https://furnalitynetwork.github.io/Zapping" class="inline-block mt-2 px-4 py-2 bg-black text-white text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] transition-colors">
+        <a href="https://furnality.pages.dev/Zapping" class="inline-block mt-2 px-4 py-2 bg-black text-white text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] transition-colors">
           Retourner au catalogue Zapping
         </a>
       </div>
