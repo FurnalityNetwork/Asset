@@ -96,12 +96,18 @@
       : `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('n-thumb--empty');this.outerHTML='<span>${label}</span>'">`}</div>`;
   }
   const kicker = r => r ? `<span class="n-kicker">${esc(r.nom)}</span>` : '';
-  const meta = (a, longRead = false) => {
-    const rt = readingTime(a.contenu);
-    const rtLabel = rt ? (longRead ? `${rt} de lecture` : rt) : '';
-    const parts = [timeAgo(a.date_publication), rtLabel].filter(Boolean);
-    return `<span class="n-meta">${esc(parts.join(' · '))}</span>`;
-  };
+
+  /* Métadonnée éditoriale : "Il y a X h | Rubrique" */
+  function bbcMeta(a, r, showReadTime = false) {
+    const ago = timeAgo(a.date_publication);
+    const rt = showReadTime ? readingTime(a.contenu) : '';
+    const pieces = [];
+    if (ago) pieces.push(`<span>${esc(ago)}</span>`);
+    if (rt) pieces.push(`<span>${esc(rt)}</span>`);
+    if (r) pieces.push(`<span class="n-bbc-tag">${esc(r.nom)}</span>`);
+    if (!pieces.length) return '';
+    return `<div class="n-bbc-meta">${pieces.join('<span class="n-bbc-meta-sep">|</span>')}</div>`;
+  }
 
   function card(a, opts = {}) {
     const r = rubOf(a);
@@ -114,13 +120,13 @@
       rubClass(r)
     ].filter(Boolean).join(' ');
 
+    const hideThumb = opts.text || opts.compact;
     return `
       <a class="${cls}" href="${articleUrl(a)}">
-        ${opts.text ? '' : thumb(a, r)}
-        <div>${kicker(r)}</div>
+        ${hideThumb ? '' : thumb(a, r)}
         <h3 class="n-title">${esc(a.titre)}</h3>
         ${opts.chapo && isFilled(a.chapo) ? `<p class="n-chapo">${esc(a.chapo)}</p>` : ''}
-        ${meta(a, !!opts.longRead)}
+        ${bbcMeta(a, r, !!opts.longRead)}
       </a>`;
   }
 
@@ -290,7 +296,7 @@
       front.innerHTML = `<div style="grid-column:1/-1">${emptyBox('Aucun article publié pour le moment.', {
         eyebrow: 'Édition en préparation',
         desc: 'Les journalistes et contributeurs du réseau préparent les prochains sujets. Revenez très bientôt ou explorez nos antennes.',
-        action: `<a class="n-btn n-btn--dark" href="https://furnalitynetwork.github.io/Zapping">Découvrir Zapping</a>`
+        action: `<a class="n-btn n-btn--dark" href="https://furnality.pages.dev/Zapping">Découvrir Zapping</a>`
       })}</div>`;
       return;
     }
@@ -300,22 +306,63 @@
     const used = new Set();
     const take = n => { const out = []; for (const a of pool) { if (out.length >= n) break; if (!used.has(a.id)) { used.add(a.id); out.push(a); } } return out; };
 
-    const lead = take(1)[0], side = take(4), strip = take(4);
+    /* Grille BBC News 3 colonnes : 1 Une centrale (span 6) + 2 visuels gauche (span 3) + 4 brèves droite (span 3) */
+    const lead = take(1)[0];
+    const leftCol = take(2);
+    const rightCol = take(4);
+    const strip = take(4);
     const lr = rubOf(lead);
+
+    /* Liens connexes à puces sous la une (même rubrique en priorité) */
+    const bulletCandidates = all
+      .filter(x => x.id !== lead.id && String(x.rubrique_id) === String(lead.rubrique_id))
+      .slice(0, 2);
+
     front.innerHTML = `
-      <div class="n-lead">
-        <a class="n-card ${rubClass(lr)}" href="${articleUrl(lead)}" style="gap:14px">
+      <div class="n-front-left">${leftCol.map(a => card(a, { chapo: true })).join('')}</div>
+      <div class="n-lead ${rubClass(lr)}">
+        <a class="n-card ${rubClass(lr)}" href="${articleUrl(lead)}" style="gap:12px">
           ${thumb(lead, lr)}
-          <div>${kicker(lr)}</div>
           <h2 class="n-title">${esc(lead.titre)}</h2>
           ${isFilled(lead.chapo) ? `<p class="n-chapo">${esc(lead.chapo)}</p>` : ''}
-          ${meta(lead, true)}
+          ${bbcMeta(lead, lr, true)}
         </a>
+        ${bulletCandidates.length ? `<div class="n-lead-bullets">${bulletCandidates.map(b => `<a href="${articleUrl(b)}">${esc(b.titre)}</a>`).join('')}</div>` : ''}
       </div>
-      <div class="n-side">${side.map(a => card(a, { compact: true })).join('')}</div>`;
+      <div class="n-side">${rightCol.map((a, idx) => card(a, { compact: true, chapo: idx === 0 })).join('')}</div>`;
+
     const stripBox = $('#n-strip');
     if (stripBox) stripBox.innerHTML = strip.map(a => card(a, { text: true })).join('');
 
+    /* Bande sombre (#0f1115 — Sélection de la rédaction) */
+    const darkBand = $('#n-dark-band');
+    const darkItems = take(4);
+    if (darkBand && darkItems.length >= 2) {
+      darkBand.hidden = false;
+      darkBand.innerHTML = `
+        <div class="n-wrap">
+          <div class="n-dark-head">
+            <h2>Sélection de la rédaction</h2>
+            <span>Dossiers &amp; Antennes</span>
+          </div>
+          <div class="n-dark-grid">
+            ${darkItems.map(a => {
+              const r = rubOf(a);
+              return `
+                <a class="n-dark-card ${rubClass(r)}" href="${articleUrl(a)}">
+                  ${thumb(a, r)}
+                  <div class="n-dark-card-body">
+                    <h3 class="n-title">${esc(a.titre)}</h3>
+                    ${isFilled(a.chapo) ? `<p class="n-chapo">${esc(a.chapo)}</p>` : ''}
+                    ${bbcMeta(a, r, false)}
+                  </div>
+                </a>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+
+    /* Plus d'infos + Fil Dernières infos */
     const more = take(6);
     const moreBox = $('#n-more');
     if (more.length) {
@@ -329,6 +376,20 @@
     const feedBox = $('#n-feed-list');
     if (feedBox) feedBox.innerHTML = feedList(all.slice(0, 8));
 
+    /* Classement : Les plus lus (1 à 5) */
+    const mostReadSec = $('#n-most-read-sec');
+    const mostReadBox = $('#n-most-read');
+    const topFive = pool.slice(0, 5);
+    if (mostReadSec && mostReadBox && topFive.length >= 3) {
+      mostReadSec.hidden = false;
+      mostReadBox.innerHTML = topFive.map((a, idx) => `
+        <a class="n-most-item" href="${articleUrl(a)}">
+          <span class="n-most-num">${idx + 1}</span>
+          <h3 class="n-title">${esc(a.titre)}</h3>
+        </a>`).join('');
+    }
+
+    /* Blocs par rubrique */
     const rubsBox = $('#n-rubs');
     rubsBox.innerHTML = RUBS.map(r => {
       const items = all.filter(a => String(a.rubrique_id) === String(r.id)).slice(0, 4);
