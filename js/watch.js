@@ -217,7 +217,7 @@ async function initWatchPage() {
 }
 
 // ============================================================================
-// RENDU DU DIRECT (?live=<id>)
+// RENDU DU DIRECT (?live=<id>) — Sans badge "En direct" ni point lumineux
 // ============================================================================
 
 function renderLiveMetadata(channel, channelColor, isActive) {
@@ -237,25 +237,19 @@ function renderLiveMetadata(channel, channelColor, isActive) {
   const isRadio = channel.role === "RDO";
 
   if (pill) {
-    if (isActive) {
-      pill.innerHTML = `<span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 bg-white inline-block animate-pulse"></span><span>En direct</span></span>`;
-      pill.style.backgroundColor = "#c8102e";
-      pill.style.color = "#ffffff";
-    } else {
-      pill.textContent = "Hors antenne";
-      pill.style.backgroundColor = "#262626";
-      pill.style.color = "#ffffff";
-    }
+    pill.textContent = channel.nom;
+    pill.style.backgroundColor = channelColor;
+    pill.style.color = "#ffffff";
   }
 
   if (mediaTitle) {
     mediaTitle.textContent = channel.nom;
-    document.title = `${channel.nom} (Direct) — Zapping | Furnality`;
+    document.title = `${channel.nom} — Zapping | Furnality`;
   }
 
   if (epSubtitle) {
     epSubtitle.textContent = isActive
-      ? (isRadio ? "Diffusion audio en direct" : "Diffusion télévisée en direct")
+      ? (isRadio ? "Diffusion audio" : "Diffusion télévisée")
       : "Antenne actuellement hors diffusion";
     epSubtitle.classList.remove("hidden");
   }
@@ -263,7 +257,7 @@ function renderLiveMetadata(channel, channelColor, isActive) {
   if (mediaDesc) {
     mediaDesc.textContent = isFilled(channel.description)
       ? channel.description
-      : `Suivez le flux en direct de ${channel.nom} sur Zapping, en accès libre et sans publicité.`;
+      : `Suivez le flux de ${channel.nom} sur Zapping, en accès libre et sans publicité.`;
   }
 
   if (episodeTitleEl) {
@@ -271,8 +265,7 @@ function renderLiveMetadata(channel, channelColor, isActive) {
   }
 
   if (badgeSeasonEpisode) {
-    badgeSeasonEpisode.textContent = isActive ? "DIRECT" : "HORS ANTENNE";
-    badgeSeasonEpisode.style.color = isActive ? "#c8102e" : "#a3a3a3";
+    badgeSeasonEpisode.textContent = isRadio ? "Radio" : "Télévision";
     badgeSeasonEpisode.classList.remove("hidden");
   }
 
@@ -301,7 +294,6 @@ function renderLiveMetadata(channel, channelColor, isActive) {
 function normalizeLiveVideoUrl(rawUrl) {
   const url = String(rawUrl || "").trim();
 
-  // YouTube (watch, live, youtu.be, embed)
   if (url.includes("youtube.com/watch?v=")) {
     const id = url.split("v=")[1].split("&")[0];
     return { type: "iframe", src: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0` };
@@ -315,24 +307,20 @@ function normalizeLiveVideoUrl(rawUrl) {
     return { type: "iframe", src: `https://www.youtube.com/embed/${id}?autoplay=1&rel=0` };
   }
 
-  // Twitch
   const twitchMatch = url.match(/twitch\.tv\/([A-Za-z0-9_]+)/);
   if (twitchMatch && !url.includes("player.twitch.tv")) {
     const host = window.location.hostname || "furnality.pages.dev";
     return { type: "iframe", src: `https://player.twitch.tv/?channel=${twitchMatch[1]}&parent=${encodeURIComponent(host)}&autoplay=true` };
   }
 
-  // Flux HLS (.m3u8)
   if (/\.m3u8(\?.*)?$/i.test(url)) {
     return { type: "hls", src: url };
   }
 
-  // Fichier vidéo direct (.mp4 / .webm)
   if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
     return { type: "video", src: url };
   }
 
-  // Par défaut : lecteur intégré (iframe)
   return { type: "iframe", src: url };
 }
 
@@ -384,7 +372,6 @@ function renderLivePlayer(channel, isActive) {
   const isRadio = channel.role === "RDO";
   const parsed = normalizeLiveVideoUrl(streamUrl);
 
-  // Antenne Radio (sauf si le flux est une vidéo YouTube / Twitch / HLS)
   if (isRadio && parsed.type === "iframe" && !streamUrl.includes("youtube.com/embed") && !streamUrl.includes("player.twitch.tv")) {
     wrapper.innerHTML = `
       <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #004dff);">
@@ -395,10 +382,7 @@ function renderLivePlayer(channel, isActive) {
           }
         </div>
         <div class="flex-grow w-full space-y-3 text-center md:text-left">
-          <div class="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#c8102e]">
-            <span class="bbc-live-dot" aria-hidden="true"></span>
-            <span>Antenne Radio en direct</span>
-          </div>
+          <span class="text-xs font-bold uppercase tracking-wider text-neutral-400">Antenne Radio</span>
           <h2 class="text-xl sm:text-2xl font-bold text-white leading-snug">${esc(channel.nom)}</h2>
           <div id="live-radio-media-slot">
             <audio id="live-radio-audio" controls autoplay class="w-full">
@@ -409,7 +393,6 @@ function renderLivePlayer(channel, isActive) {
       </div>
     `;
 
-    // Si stream_url est une page web de lecteur plutôt qu'un flux audio brut, bascule en iframe
     const audioEl = document.getElementById("live-radio-audio");
     if (audioEl) {
       audioEl.addEventListener("error", () => {
@@ -442,19 +425,19 @@ function renderLivePlayer(channel, isActive) {
 
   wrapper.innerHTML = `
     <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e]">
-      <iframe src="${esc(parsed.src)}" title="${esc(channel.nom)} — Direct" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+      <iframe src="${esc(parsed.src)}" title="${esc(channel.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
     </div>
   `;
 }
 
-// Panneau latéral "Zapper en direct" vers les autres antennes actives
+// Panneau latéral "Autres antennes" (sans mention Direct ni point lumineux)
 function renderOtherLiveChannels(currentChannel, diffusions) {
   const upnext = document.getElementById("upnext");
   const upnextList = document.getElementById("upnext-list");
   if (!upnext || !upnextList) return;
 
   const titleEl = upnext.querySelector("p");
-  if (titleEl) titleEl.textContent = "Zapper en direct";
+  if (titleEl) titleEl.textContent = "Autres antennes";
 
   const others = diffusions.filter(d => {
     const status = String(d.status || "").trim().toUpperCase();
@@ -481,9 +464,8 @@ function renderOtherLiveChannels(currentChannel, diffusions) {
         }
       </div>
       <div class="min-w-0 flex-1">
-        <p class="text-[10px] font-bold uppercase tracking-wider text-[#c8102e] flex items-center gap-1.5">
-          <span class="bbc-live-dot" aria-hidden="true"></span>
-          <span>${ch.role === "RDO" ? "Radio" : "TV"} · Direct</span>
+        <p class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+          ${ch.role === "RDO" ? "Radio" : "Télévision"}
         </p>
         <p class="text-sm font-bold text-white leading-snug group-hover:underline underline-offset-4 truncate mt-0.5">${esc(ch.nom)}</p>
       </div>
@@ -494,7 +476,7 @@ function renderOtherLiveChannels(currentChannel, diffusions) {
   upnext.classList.remove("hidden");
 }
 
-// Section inférieure en mode Direct : catalogue des programmes de la chaîne
+// Section inférieure en mode Direct : catalogue des programmes de la chaîne (affiche seule)
 function renderLiveChannelCatalog(channel, allShows) {
   const section = document.getElementById("channel-shows-section");
   const grid = document.getElementById("channel-shows-grid");
@@ -545,11 +527,6 @@ function renderLiveChannelCatalog(channel, allShows) {
       ${isFilled(show.image) ? `
         <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
           <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy" />
-          ${isFilled(channel.logo) ? `
-            <span class="bbc-show-bug">
-              <img src="${esc(channel.logo)}" alt="${esc(channel.nom)}" class="h-4 w-auto object-contain" />
-            </span>
-          ` : ""}
           <span class="bbc-show-play-tag" aria-hidden="true">
             <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
           </span>
@@ -658,7 +635,7 @@ function renderMetadata(show, broadcaster, channelColor) {
   if (channelLink && broadcaster) {
     const isLive = String(broadcaster.status || "").trim().toUpperCase() === "TRUE" && isFilled(broadcaster.stream_url);
     if (isLive) {
-      channelLink.textContent = "Voir le direct";
+      channelLink.textContent = "Voir l’antenne";
       channelLink.href = `watch.html?live=${encodeURIComponent(broadcaster.id)}`;
     } else {
       channelLink.href = `index.html?channel=${encodeURIComponent(broadcaster.id)}#programmes`;
@@ -943,11 +920,6 @@ function renderChannelShows(currentShow, allShows, broadcaster) {
       ${isFilled(show.image) ? `
         <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
           <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy" />
-          ${broadcaster && isFilled(broadcaster.logo) ? `
-            <span class="bbc-show-bug">
-              <img src="${esc(broadcaster.logo)}" alt="${esc(broadcaster.nom)}" class="h-4 w-auto object-contain" />
-            </span>
-          ` : ""}
           <span class="bbc-show-play-tag" aria-hidden="true">
             <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
           </span>
