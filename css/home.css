@@ -1,15 +1,19 @@
 /* ==========================================================================
    FURNALITY PORTAL — HOME STYLESHEET (index.html uniquement)
-   Consomme les variables :root chargées depuis zapping.css, cran.css, news.css
+   Consomme les variables :root chargées depuis news.css, cran.css, radio.css
    ========================================================================== */
 
-/* Accents de navigation par pôle */
-.accent-furnality { --link-accent: var(--furnality-black); }
-.accent-tv        { --link-accent: var(--cos-primary, #0055ff); }
+/* Accents officiels du header (Desktop + Mobile) */
+.accent-furnality { --link-accent: var(--furnality-red, #c8102e); }
+.accent-tv        { --link-accent: var(--furnality-black, #000000); }
 .accent-radio     { --link-accent: var(--rdo-primary, #004dff); }
 .accent-news      { --link-accent: var(--n-red, #ff1d25); }
-.accent-obc       { --link-accent: var(--furnality-black); }
-.accent-cran      { --link-accent: var(--blue, #226b94); }
+.accent-obc       { --link-accent: var(--furnality-black, #000000); }
+.accent-cran      { --link-accent: var(--cyan, #0edfeb); }
+
+.mobile-nav-link {
+  border-left: 4px solid var(--link-accent, var(--furnality-black));
+}
 
 /* Grille éditoriale asymétrique 5 cartes (p1 lead + p2..p5) */
 .editorial-grid {
