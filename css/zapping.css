@@ -11,6 +11,7 @@
   --bbc-dark-btn: #262626;
   --bbc-border: #e2e2e2;
   --bbc-dark-border: #2e2e2e;
+  --zapping-radio-indigo: #4f46e5;
 }
 
 .no-scrollbar {
@@ -20,7 +21,7 @@
   display: none;
 }
 
-/* --- Couleurs au survol du bandeau générique --- */
+/* --- Couleurs du bandeau générique (filet supérieur unique) --- */
 .service-nav-link {
   position: relative;
   display: inline-flex;
@@ -41,8 +42,8 @@
   --nav-accent: var(--cos-primary, #0055ff);
 }
 .service-nav-link.accent-radio {
-  --accent: var(--rdo-primary, #004dff);
-  --nav-accent: var(--rdo-primary, #004dff);
+  --accent: var(--zapping-radio-indigo);
+  --nav-accent: var(--zapping-radio-indigo);
 }
 .service-nav-link.accent-news {
   --accent: var(--sos-primary, #ff1d25);
@@ -60,7 +61,8 @@
 .service-nav-link:hover,
 .service-nav-link:focus-visible,
 .service-nav-link[aria-current="page"] {
-  border-bottom-color: var(--nav-accent, #000000);
+  border-top-color: var(--nav-accent, #000000);
+  border-bottom-color: transparent;
 }
 
 /* --- Sous-bandeau Zapping --- */
