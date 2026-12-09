@@ -1,7 +1,8 @@
 :root {
   /* Couleurs primaires (claires) */
-  --cos-primary: #0055FF;   
-  --sos-primary: #FF1D25;   
+  --cos-primary: #0055FF;
+  --sos-primary: #FF1D25;
+  --rdo-primary: #5A189A;
   --sgfr-primary: #10D050;
   --saz-primary: #7F00FF;
   --aom-primary: #FBC531;
@@ -22,6 +23,34 @@
   --obf-secondary: #260F03;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* --- Halo d'ambiance inspiré de France.tv --- */
+.zapping-hero-section,
+.watch-hero-glow {
+  position: relative;
+  overflow: hidden;
+}
+
+.zapping-hero-section::after,
+.watch-hero-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 85% 15%,
+    color-mix(in srgb, var(--channel-color, #0055FF) 12%, transparent) 0%,
+    transparent 60%
+  );
+  z-index: 0;
+}
+
 /* --- Slider du haut (À la une) --- */
 #featured-slider {
   display: flex;
@@ -30,24 +59,33 @@
   gap: 1.5rem;
   scrollbar-width: none;
   width: 100%;
-  padding-bottom: 1rem;
+  padding-bottom: 0.5rem;
 }
-#featured-slider::-webkit-scrollbar { display: none; }
+#featured-slider::-webkit-scrollbar {
+  display: none;
+}
 
 .featured-slide {
   scroll-snap-align: start;
   flex-shrink: 0;
   width: 100%;
-  max-width: 48rem;
+  max-width: 56rem;
   aspect-ratio: 16 / 9;
   position: relative;
-  background: #000;
+  background: #0a0a0a;
   border: 1px solid #e5e7eb;
+  border-top: 4px solid var(--channel-color, #000000);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 2.5rem;
+  padding: 2rem;
   overflow: hidden;
+}
+
+@media (min-width: 768px) {
+  .featured-slide {
+    padding: 3rem;
+  }
 }
 
 .featured-slide-bg {
@@ -56,7 +94,25 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.4;
+  opacity: 0.55;
+  transition: transform 0.6s ease;
+}
+
+.featured-slide:hover .featured-slide-bg {
+  transform: scale(1.03);
+}
+
+.featured-slide::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.94) 0%,
+    rgba(0, 0, 0, 0.52) 55%,
+    rgba(0, 0, 0, 0.15) 100%
+  );
+  z-index: 1;
 }
 
 .featured-slide-content {
@@ -64,8 +120,124 @@
   z-index: 10;
 }
 
-/* --- Styles pour les cartes d'émissions (Catalogue) --- */
+/* --- Indicateur Direct (pulsation rouge) --- */
+.live-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  background-color: #FF1D25;
+  animation: livePulse 1.6s infinite ease-in-out;
+}
 
+@keyframes livePulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+}
+
+/* --- Cartes Chaînes En Direct --- */
+.channel-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background-color: var(--channel-color, #000000);
+}
+
+.channel-live-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.15rem 0.45rem;
+  background-color: #111827;
+  color: #ffffff;
+}
+
+/* --- Rail Top 10 du moment (inspiré de France.tv) --- */
+.top10-rail {
+  display: flex;
+  gap: 1.5rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  padding-bottom: 0.5rem;
+}
+.top10-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.top10-item {
+  scroll-snap-align: start;
+  flex-shrink: 0;
+  width: 18rem;
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+
+@media (min-width: 768px) {
+  .top10-item {
+    width: 21rem;
+  }
+}
+
+.top10-rank {
+  font-size: 4.5rem;
+  font-weight: 900;
+  line-height: 0.85;
+  letter-spacing: -0.05em;
+  color: transparent;
+  -webkit-text-stroke: 2px #111827;
+  user-select: none;
+  padding-right: 0.5rem;
+  display: flex;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.top10-item:hover .top10-rank {
+  color: var(--channel-color, #111827);
+  -webkit-text-stroke: 2px var(--channel-color, #111827);
+}
+
+/* --- Pills de filtrage par chaîne --- */
+.channel-pill {
+  flex-shrink: 0;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border: 1px solid #e5e7eb;
+  background-color: #ffffff;
+  color: #374151;
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+
+.channel-pill:hover {
+  border-color: #111827;
+  color: #111827;
+}
+
+.channel-pill.active {
+  background-color: #111827;
+  border-color: #111827;
+  color: #ffffff;
+}
+
+/* --- Styles pour les cartes d'émissions (Catalogue) --- */
 .show-card {
   display: flex;
   flex-direction: column;
@@ -82,7 +254,7 @@
   box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
 }
 
-/* Bordure colorée au dessus de la carte (comme pour les chaînes) */
+/* Bordure colorée au dessus de la carte */
 .show-card::before {
   content: "";
   position: absolute;
@@ -91,14 +263,16 @@
   width: 100%;
   height: 3px;
   background-color: var(--channel-color, #000000);
+  z-index: 2;
 }
 
 .show-image-container {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  background-color: #f3f4f6; /* Gris clair par défaut si pas d'image */
+  background-color: #f3f4f6;
   border-bottom: 1px solid var(--border-light, #e5e7eb);
+  position: relative;
 }
 
 .show-image {
@@ -123,6 +297,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.5rem;
   margin-bottom: 0.75rem;
 }
 
@@ -139,10 +314,10 @@
   font-weight: 700;
   padding: 0.2rem 0.5rem;
   background-color: #f3f4f6;
-  border-radius: 9999px; /* Style pilule même si on est globalement carré, ça aide la lisibilité ici, ou enlève le radius si tu veux rester 100% strict */
-  border-radius: 0; /* Option stricte Furnality */
-  color: var(--channel-color, #000);
+  border-radius: 0;
+  color: var(--channel-color, #000000);
   border: 1px solid var(--channel-color, #e5e7eb);
+  white-space: nowrap;
 }
 
 .show-title {
@@ -158,7 +333,7 @@
   color: var(--text-muted, #4b5563);
   line-height: 1.5;
   margin-bottom: 1.5rem;
-  flex-grow: 1; /* Pousse les boutons vers le bas */
+  flex-grow: 1;
 }
 
 .show-actions {
@@ -172,17 +347,17 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 0.5rem 1rem;
+  padding: 0.55rem 1rem;
   border: 1px solid var(--border-light, #e5e7eb);
   background-color: transparent;
   color: var(--text-main, #111827);
   transition: all 0.2s ease;
   text-align: center;
-  flex: 1; /* Prend tout l'espace disponible équitablement */
+  flex: 1;
 }
 
 .show-action-btn:hover {
   background-color: var(--text-main, #111827);
-  color: white;
+  color: #ffffff;
   border-color: var(--text-main, #111827);
 }
