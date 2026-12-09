@@ -21,16 +21,23 @@
   display: none;
 }
 
-/* --- Couleurs du bandeau générique (filet supérieur unique) --- */
+/* --- Bandeau générique : un seul filet coloré en haut (actif + survol) --- */
 .service-nav-link {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   height: 100%;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
+  border-top: 4px solid transparent !important;
+  border-bottom: 4px solid transparent !important;
+  box-shadow: none !important;
   transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.service-nav-link::before,
+.service-nav-link::after {
+  content: none !important;
+  display: none !important;
 }
 
 .service-nav-link.accent-furnality {
@@ -42,8 +49,8 @@
   --nav-accent: var(--cos-primary, #0055ff);
 }
 .service-nav-link.accent-radio {
-  --accent: var(--zapping-radio-indigo);
-  --nav-accent: var(--zapping-radio-indigo);
+  --accent: #4f46e5 !important;
+  --nav-accent: #4f46e5 !important;
 }
 .service-nav-link.accent-news {
   --accent: var(--sos-primary, #ff1d25);
@@ -61,8 +68,8 @@
 .service-nav-link:hover,
 .service-nav-link:focus-visible,
 .service-nav-link[aria-current="page"] {
-  border-top-color: var(--nav-accent, #000000);
-  border-bottom-color: transparent;
+  border-top-color: var(--nav-accent, #000000) !important;
+  border-bottom-color: transparent !important;
 }
 
 /* --- Sous-bandeau Zapping --- */
