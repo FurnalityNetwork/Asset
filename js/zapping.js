@@ -5,7 +5,6 @@ const CHANNEL_COLOR_VARS = {
   "Direct 9": "--sos-primary",
   "Furnality News": "--sos-primary",
   "NEWS": "--sos-primary",
-  "Furnality Radio": "--rdo-primary",
   "Streaming Game FR": "--sgfr-primary",
   "Stream Animation Zone": "--saz-primary",
   "Asta of Mitologi": "--aom-primary",
@@ -18,7 +17,6 @@ const CHANNEL_COLOR_VARS = {
 const CHANNEL_COLOR_FALLBACKS = {
   "--cos-primary": "#0055FF",
   "--sos-primary": "#FF1D25",
-  "--rdo-primary": "#004DFF",
   "--sgfr-primary": "#10D050",
   "--saz-primary": "#7F00FF",
   "--aom-primary": "#FBC531",
@@ -27,6 +25,8 @@ const CHANNEL_COLOR_FALLBACKS = {
   "--c8-primary": "#5856D6",
   "--obf-primary": "#944613"
 };
+
+const RADIO_INDIGO_COLOR = "#4F46E5";
 
 const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
@@ -37,9 +37,13 @@ let activeFormatFilter = "ALL";
 let activeChannelFilter = "ALL";
 let activeSearchQuery = "";
 
-function getChannelColor(name) {
+function getChannelColor(name, role = "") {
+  if (String(role).trim().toUpperCase() === "RDO") return RADIO_INDIGO_COLOR;
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
+  if (lower.startsWith("furnality radio") || lower.startsWith("rff") || lower.startsWith("radio francophone")) {
+    return RADIO_INDIGO_COLOR;
+  }
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
   if (!key) return "#000000";
   const varName = CHANNEL_COLOR_VARS[key];
@@ -185,7 +189,7 @@ function renderChannels(items) {
     if (status === "ARCHIVE" || status === "ARCHIVED" || status === "BONUS") return;
 
     const isActive = status === "TRUE";
-    const colorValue = getChannelColor(item.nom);
+    const colorValue = getChannelColor(item.nom, item.role);
     const hasLink = isActive && isFilled(item.stream_url);
 
     const card = document.createElement(hasLink ? "a" : "div");
@@ -333,7 +337,7 @@ function buildUniqueSeriesList(shows) {
 // Vignettes des programmes : affiche uniquement l'affiche du programme (show.image)
 function createShowCardElement(show, broadcaster, stat, options = {}) {
   const { extraClass = "", onWhite = false } = options;
-  const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
+  const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
   const podcast = isPodcastShow(show, broadcaster);
   const epCountLabel = stat && stat.count > 1 ? `${stat.count} épisodes` : "";
 
@@ -412,7 +416,7 @@ function renderContinueWatching(shows, diffusions) {
 
   items.forEach(show => {
     const broadcaster = findBroadcaster(diffusions, show);
-    const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
+    const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
     const podcast = isPodcastShow(show, broadcaster);
 
     const epTag = isFilled(show.episode_name)
@@ -474,7 +478,7 @@ function renderChannelRails(shows, diffusions) {
     if (channelShows.length === 0) return;
 
     renderedRails += 1;
-    const colorValue = getChannelColor(diff.nom);
+    const colorValue = getChannelColor(diff.nom, diff.role);
     const railId = `rail-track-${esc(diff.id)}`;
 
     const block = document.createElement("div");
@@ -615,7 +619,7 @@ function renderFeaturedShows(shows, diffusions) {
   featured.forEach((show, idx) => {
     const broadcaster = findBroadcaster(diffusions, show);
     const podcast = isPodcastShow(show, broadcaster);
-    const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
+    const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
 
     const slide = document.createElement("article");
     slide.className = "bbc-hero-slide";
@@ -687,7 +691,7 @@ function renderFeaturedShows(shows, diffusions) {
       secondaryStrip.innerHTML = "";
       secondaryPicks.forEach(item => {
         const b = findBroadcaster(diffusions, item);
-        const col = getChannelColor(b ? b.nom : "");
+        const col = getChannelColor(b ? b.nom : "", b ? b.role : "");
         const card = document.createElement("a");
         card.href = `watch.html?id=${encodeURIComponent(item.id)}`;
         card.className = "bg-[#141414] hover:bg-[#1f1f1f] border-t-2 p-4 flex items-center gap-4 transition-colors group";
