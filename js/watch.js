@@ -5,7 +5,6 @@ const CHANNEL_COLOR_VARS = {
   "Direct 9": "--sos-primary",
   "Furnality News": "--sos-primary",
   "NEWS": "--sos-primary",
-  "Furnality Radio": "--rdo-primary",
   "Streaming Game FR": "--sgfr-primary",
   "Stream Animation Zone": "--saz-primary",
   "Asta of Mitologi": "--aom-primary",
@@ -18,7 +17,6 @@ const CHANNEL_COLOR_VARS = {
 const CHANNEL_COLOR_FALLBACKS = {
   "--cos-primary": "#0055FF",
   "--sos-primary": "#FF1D25",
-  "--rdo-primary": "#004DFF",
   "--sgfr-primary": "#10D050",
   "--saz-primary": "#7F00FF",
   "--aom-primary": "#FBC531",
@@ -28,12 +26,18 @@ const CHANNEL_COLOR_FALLBACKS = {
   "--obf-primary": "#944613"
 };
 
+const RADIO_INDIGO_COLOR = "#4F46E5";
+
 const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
-function getChannelColor(name) {
+function getChannelColor(name, role = "") {
+  if (String(role).trim().toUpperCase() === "RDO") return RADIO_INDIGO_COLOR;
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
+  if (lower.startsWith("furnality radio") || lower.startsWith("rff") || lower.startsWith("radio francophone")) {
+    return RADIO_INDIGO_COLOR;
+  }
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
   if (!key) return "#000000";
   const varName = CHANNEL_COLOR_VARS[key];
@@ -162,7 +166,7 @@ async function initWatchPage() {
         return;
       }
 
-      const channelColor = getChannelColor(liveChannel.nom);
+      const channelColor = getChannelColor(liveChannel.nom, liveChannel.role);
       const main = document.getElementById("main-content");
       if (main) main.style.setProperty("--channel-color", channelColor);
 
@@ -193,7 +197,7 @@ async function initWatchPage() {
 
     const broadcaster = findBroadcaster(diffusions, currentShow);
     const podcast = isPodcastShow(currentShow, broadcaster);
-    const channelColor = getChannelColor(broadcaster ? broadcaster.nom : "");
+    const channelColor = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
     const main = document.getElementById("main-content");
     if (main) main.style.setProperty("--channel-color", channelColor);
 
@@ -374,7 +378,7 @@ function renderLivePlayer(channel, isActive) {
 
   if (isRadio && parsed.type === "iframe" && !streamUrl.includes("youtube.com/embed") && !streamUrl.includes("player.twitch.tv")) {
     wrapper.innerHTML = `
-      <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #004dff);">
+      <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #4f46e5);">
         <div class="w-full md:w-64 aspect-video flex-shrink-0 bg-white border border-[#2e2e2e] flex items-center justify-center p-6">
           ${isFilled(channel.logo)
             ? `<img src="${esc(channel.logo)}" alt="${esc(channel.nom)}" class="max-h-full max-w-full object-contain" />`
@@ -450,7 +454,7 @@ function renderOtherLiveChannels(currentChannel, diffusions) {
 
   upnextList.innerHTML = "";
   others.forEach(ch => {
-    const col = getChannelColor(ch.nom);
+    const col = getChannelColor(ch.nom, ch.role);
     const link = document.createElement("a");
     link.href = `watch.html?live=${encodeURIComponent(ch.id)}`;
     link.className = "flex items-center gap-3 group hover:bg-[#1f1f1f] p-2 -mx-2 border-l-4 transition-colors";
@@ -515,7 +519,7 @@ function renderLiveChannelCatalog(channel, allShows) {
   }
   if (section) section.style.display = "";
 
-  const colorValue = getChannelColor(channel.nom);
+  const colorValue = getChannelColor(channel.nom, channel.role);
 
   channelShows.forEach(show => {
     const podcast = isPodcastShow(show, channel);
@@ -689,7 +693,7 @@ function renderAudioPlayer(show) {
   if (!wrapper) return;
 
   wrapper.innerHTML = `
-    <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #004dff);">
+    <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #4f46e5);">
       <div class="w-full md:w-72 aspect-video flex-shrink-0 bg-black border border-[#2e2e2e] overflow-hidden">
         ${isFilled(show.image)
           ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full h-full object-cover" />`
@@ -908,7 +912,7 @@ function renderChannelShows(currentShow, allShows, broadcaster) {
   }
   if (section) section.style.display = "";
 
-  const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
+  const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
 
   channelShows.forEach(show => {
     const podcast = isPodcastShow(show, broadcaster);
