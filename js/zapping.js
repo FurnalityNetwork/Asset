@@ -111,14 +111,16 @@ async function loadZappingData() {
       allDiffusionsData = await resDiff.json();
       renderChannels(allDiffusionsData);
       populateChannelFilter(allDiffusionsData);
+      renderChannelPills(allDiffusionsData);
     }
 
     if (resShows.ok) {
       allShowsData = await resShows.json();
       initFilterControls();
-      renderContinueWatching(allShowsData, allDiffusionsData);
-      renderShows(allShowsData, allDiffusionsData);
       renderFeaturedShows(allShowsData, allDiffusionsData);
+      renderContinueWatching(allShowsData, allDiffusionsData);
+      renderTop10(allShowsData, allDiffusionsData);
+      renderShows(allShowsData, allDiffusionsData);
       if (typeof lucide !== "undefined") lucide.createIcons();
     }
   } catch (err) {
@@ -126,7 +128,7 @@ async function loadZappingData() {
   }
 }
 
-// Section EN DIRECT conservée à l'identique
+/* --- Section EN DIRECT --- */
 function renderChannels(items) {
   const tvGrid = document.getElementById("tv-channels-grid");
   const radioGrid = document.getElementById("radio-channels-grid");
@@ -141,7 +143,7 @@ function renderChannels(items) {
     if (status === "ARCHIVE" || status === "ARCHIVED" || status === "BONUS") return;
 
     const isActive = status === "TRUE";
-    const colorVar = CHANNEL_COLOR_VARS[item.nom];
+    const colorValue = getChannelColor(item.nom);
     const hasLink = isActive && isFilled(item.stream_url);
 
     const card = document.createElement(hasLink ? "a" : "div");
@@ -151,16 +153,18 @@ function renderChannels(items) {
       card.rel = "noopener noreferrer";
     }
 
-    card.className = `channel-card relative flex flex-col items-center justify-center p-6 bg-white border border-gray-200 transition-all duration-200 ${
+    card.className = `channel-card relative flex flex-col items-center justify-between p-5 bg-white border border-gray-200 transition-all duration-200 ${
       hasLink ? "hover:shadow-md cursor-pointer hover:-translate-y-0.5" : "opacity-50 grayscale cursor-not-allowed"
     }`;
 
-    if (colorVar) {
-      card.style.setProperty("--channel-color", `var(${colorVar})`);
-    }
+    card.style.setProperty("--channel-color", colorValue);
 
     card.innerHTML = `
-      <div class="h-12 w-full flex items-center justify-center mb-3">
+      <div class="w-full flex items-center justify-between mb-3">
+        <span class="text-[10px] font-mono uppercase tracking-wider text-gray-400">${esc(item.role === "RDO" ? "Radio" : "TV")}</span>
+        ${hasLink ? `<span class="channel-live-tag"><span class="live-dot"></span>Direct</span>` : `<span class="text-[10px] font-mono uppercase text-gray-400">Hors antenne</span>`}
+      </div>
+      <div class="h-12 w-full flex items-center justify-center my-1">
         <img
           src="${esc(item.logo)}"
           alt="${esc(item.nom)}"
@@ -168,6 +172,7 @@ function renderChannels(items) {
           onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-xs font-bold text-gray-400\\'>${esc(item.nom)}</span>';"
         />
       </div>
+      <p class="mt-3 text-[11px] font-bold uppercase tracking-wider text-gray-700 text-center truncate w-full">${esc(item.nom)}</p>
     `;
 
     if (item.role === "TV") {
@@ -194,6 +199,49 @@ function populateChannelFilter(diffusions) {
   });
 }
 
+function renderChannelPills(diffusions) {
+  const container = document.getElementById("channel-pills");
+  if (!container) return;
+
+  container.innerHTML = "";
+
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.dataset.channelId = "ALL";
+  allBtn.className = `channel-pill ${activeChannelFilter === "ALL" ? "active" : ""}`;
+  allBtn.textContent = "Toutes les chaînes";
+  allBtn.addEventListener("click", () => setChannelFilter("ALL"));
+  container.appendChild(allBtn);
+
+  const seen = new Set();
+  diffusions.forEach(d => {
+    const id = String(d.id).trim();
+    const status = String(d.status || "").trim().toUpperCase();
+    if (!id || seen.has(id) || status === "ARCHIVE" || status === "ARCHIVED") return;
+    seen.add(id);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.channelId = id;
+    btn.className = `channel-pill ${activeChannelFilter === id ? "active" : ""}`;
+    btn.textContent = d.nom;
+    btn.addEventListener("click", () => setChannelFilter(id));
+    container.appendChild(btn);
+  });
+}
+
+function setChannelFilter(channelId) {
+  activeChannelFilter = String(channelId);
+  const select = document.getElementById("shows-channel-filter");
+  if (select) select.value = activeChannelFilter;
+
+  document.querySelectorAll(".channel-pill").forEach(pill => {
+    pill.classList.toggle("active", pill.dataset.channelId === activeChannelFilter);
+  });
+
+  renderShows(allShowsData, allDiffusionsData);
+}
+
 function initFilterControls() {
   const searchInput = document.getElementById("shows-search");
   const channelSelect = document.getElementById("shows-channel-filter");
@@ -209,8 +257,7 @@ function initFilterControls() {
 
   if (channelSelect) {
     channelSelect.addEventListener("change", e => {
-      activeChannelFilter = e.target.value;
-      renderShows(allShowsData, allDiffusionsData);
+      setChannelFilter(e.target.value);
     });
   }
 
@@ -232,6 +279,7 @@ function initFilterControls() {
   }
 }
 
+/* --- Section Reprendre la lecture --- */
 function renderContinueWatching(shows, diffusions) {
   const section = document.getElementById("continue-watching");
   const grid = document.getElementById("continue-grid");
@@ -292,13 +340,96 @@ function renderContinueWatching(shows, diffusions) {
   });
 }
 
+/* --- Section Top 10 du moment --- */
+function renderTop10(shows, diffusions) {
+  const section = document.getElementById("top-10-section");
+  const grid = document.getElementById("top-10-grid");
+  const prevBtn = document.getElementById("top10-prev");
+  const nextBtn = document.getElementById("top10-next");
+  if (!section || !grid) return;
+
+  const uniqueMap = new Map();
+  shows.forEach(show => {
+    const key = seriesKey(show);
+    const existing = uniqueMap.get(key);
+    if (!existing) {
+      uniqueMap.set(key, show);
+      return;
+    }
+    const isFeat = String(show.is_featured).toUpperCase() === "TRUE";
+    const exFeat = String(existing.is_featured).toUpperCase() === "TRUE";
+    if (isFeat && !exFeat) {
+      uniqueMap.set(key, show);
+    }
+  });
+
+  const sorted = Array.from(uniqueMap.values()).sort((a, b) => {
+    const fa = String(a.is_featured).toUpperCase() === "TRUE" ? 1 : 0;
+    const fb = String(b.is_featured).toUpperCase() === "TRUE" ? 1 : 0;
+    if (fb !== fa) return fb - fa;
+    return Number(b.id) - Number(a.id);
+  });
+
+  const topItems = sorted.slice(0, 10);
+  if (topItems.length < 3) {
+    section.classList.add("hidden");
+    return;
+  }
+
+  section.classList.remove("hidden");
+  grid.innerHTML = "";
+
+  topItems.forEach((show, index) => {
+    const broadcaster = findBroadcaster(diffusions, show);
+    const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
+    const podcast = isPodcastShow(show, broadcaster);
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "top10-item";
+    wrapper.style.setProperty("--channel-color", colorValue);
+
+    wrapper.innerHTML = `
+      <span class="top10-rank" aria-hidden="true">${index + 1}</span>
+      <article class="show-card flex-1 min-w-0">
+        ${isFilled(show.image) ? `
+          <div class="show-image-container">
+            <img src="${esc(show.image)}" alt="${esc(show.nom)}" class="show-image" loading="lazy" />
+          </div>
+        ` : ""}
+        <div class="show-body p-4">
+          <div class="show-header mb-2">
+            <span class="show-category">${podcast ? "Audio" : "Vidéo"}</span>
+            ${broadcaster ? `<span class="show-channel-badge">${esc(broadcaster.nom)}</span>` : ""}
+          </div>
+          <h4 class="show-title text-base line-clamp-2">${esc(show.nom)}</h4>
+          <div class="show-actions pt-2">
+            <a href="watch.html?id=${encodeURIComponent(show.id)}" class="show-action-btn">
+              ${podcast ? "Écouter" : "Regarder"}
+            </a>
+          </div>
+        </div>
+      </article>
+    `;
+
+    grid.appendChild(wrapper);
+  });
+
+  const scrollRail = dir => {
+    const amount = 340 * dir;
+    grid.scrollBy({ left: amount, behavior: "smooth" });
+  };
+
+  if (prevBtn) prevBtn.onclick = () => scrollRail(-1);
+  if (nextBtn) nextBtn.onclick = () => scrollRail(1);
+}
+
+/* --- Section Catalogue --- */
 function renderShows(shows, diffusions) {
   const showsGrid = document.getElementById("shows-grid");
   const countEl = document.getElementById("shows-count");
   if (!showsGrid) return;
   showsGrid.innerHTML = "";
 
-  // Comptage des épisodes et saisons par série
   const seriesStatsMap = new Map();
   shows.forEach(show => {
     const key = seriesKey(show);
@@ -308,7 +439,6 @@ function renderShows(shows, diffusions) {
     seriesStatsMap.set(key, stat);
   });
 
-  // Regroupement : une carte par série (épisode le plus bas en représentant)
   const uniqueShowsMap = new Map();
   shows.forEach(show => {
     const key = seriesKey(show);
@@ -340,7 +470,7 @@ function renderShows(shows, diffusions) {
 
   if (activeSearchQuery) {
     list = list.filter(s => {
-      const haystack = `${s.nom || ""} ${s.description || ""} ${s.production || ""}`.toLowerCase();
+      const haystack = `${s.nom || ""} ${s.description || ""} ${s.production || ""} ${s.episode_name || ""}`.toLowerCase();
       return haystack.includes(activeSearchQuery);
     });
   }
@@ -378,7 +508,7 @@ function renderShows(shows, diffusions) {
 
       <div class="show-body">
         <div class="show-header">
-          <span class="show-category">${esc(isFilled(show.production) ? show.production : "Programme")}${epCountLabel ? ` · ${esc(epCountLabel)}` : ""}</span>
+          <span class="show-category">${esc(isFilled(show.production) ? show.production : (podcast ? "Podcast" : "Programme"))}${epCountLabel ? ` · ${esc(epCountLabel)}` : ""}</span>
           ${broadcaster ? `<span class="show-channel-badge">${esc(broadcaster.nom)}</span>` : ""}
         </div>
 
@@ -398,7 +528,9 @@ function renderShows(shows, diffusions) {
   });
 }
 
+/* --- Section À la une (Hero Slider) --- */
 function renderFeaturedShows(shows, diffusions) {
+  const heroSection = document.getElementById("accueil");
   const slider = document.getElementById("featured-slider");
   const controls = document.getElementById("featured-controls");
   const dotsWrap = document.getElementById("featured-dots");
@@ -417,25 +549,41 @@ function renderFeaturedShows(shows, diffusions) {
   }
   slider.style.display = "flex";
 
+  const updateHeroGlow = idx => {
+    const activeShow = featured[idx];
+    if (!activeShow || !heroSection) return;
+    const b = findBroadcaster(diffusions, activeShow);
+    heroSection.style.setProperty("--channel-color", getChannelColor(b ? b.nom : ""));
+  };
+
+  updateHeroGlow(0);
+
   featured.forEach((show, idx) => {
     const broadcaster = findBroadcaster(diffusions, show);
+    const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "");
     const podcast = isPodcastShow(show, broadcaster);
 
     const slide = document.createElement("div");
     slide.className = "featured-slide";
+    slide.style.setProperty("--channel-color", colorValue);
     slide.innerHTML = `
       ${isFilled(show.image) ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="featured-slide-bg" />` : ""}
       <div class="featured-slide-content">
-        ${broadcaster && isFilled(broadcaster.logo) ? `
-          <div class="mb-3">
-            <span class="inline-flex items-center bg-white px-3 py-2">
-              <img src="${esc(broadcaster.logo)}" alt="${esc(broadcaster.nom)}" class="h-6 w-auto object-contain" />
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          ${broadcaster && isFilled(broadcaster.logo) ? `
+            <span class="inline-flex items-center bg-white px-3 py-1.5">
+              <img src="${esc(broadcaster.logo)}" alt="${esc(broadcaster.nom)}" class="h-5 w-auto object-contain" />
             </span>
-          </div>
-        ` : ""}
+          ` : ""}
+          <span class="px-2.5 py-1 bg-black/80 border border-white/20 text-white text-[10px] font-extrabold uppercase tracking-widest">
+            ${podcast ? "Podcast" : "À la une"}
+          </span>
+        </div>
         <h2 class="text-2xl md:text-4xl font-bold text-white mb-2">${esc(show.nom)}</h2>
-        <p class="text-gray-200 max-w-lg mb-4 text-sm md:text-base">${esc(show.description || "")}</p>
-        <a href="watch.html?id=${encodeURIComponent(show.id)}" class="inline-block px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-widest hover:bg-[#c8102e] hover:text-white transition-colors">${podcast ? "Écouter" : "Regarder"}</a>
+        <p class="text-gray-200 max-w-lg mb-5 text-sm md:text-base line-clamp-2">${esc(show.description || "")}</p>
+        <a href="watch.html?id=${encodeURIComponent(show.id)}" class="inline-flex items-center gap-2 px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-widest hover:bg-[#c8102e] hover:text-white transition-colors">
+          <span>${podcast ? "Écouter" : "Découvrir"}</span>
+        </a>
       </div>
     `;
     slider.appendChild(slide);
@@ -474,14 +622,17 @@ function renderFeaturedShows(shows, diffusions) {
   if (prevBtn) prevBtn.onclick = () => goStep(-1);
   if (nextBtn) nextBtn.onclick = () => goStep(1);
 
-  if (dotsWrap && featured.length > 1) {
+  if (featured.length > 1) {
     slider.addEventListener("scroll", () => {
       const gap = parseFloat(getComputedStyle(slider).columnGap) || 24;
       const stepW = slider.children[0].getBoundingClientRect().width + gap;
       const activeIdx = Math.min(featured.length - 1, Math.max(0, Math.round(slider.scrollLeft / stepW)));
-      Array.from(dotsWrap.children).forEach((d, i) => {
-        d.className = `h-2 transition-all ${i === activeIdx ? "w-6 bg-black" : "w-2 bg-gray-300"}`;
-      });
+      updateHeroGlow(activeIdx);
+      if (dotsWrap) {
+        Array.from(dotsWrap.children).forEach((d, i) => {
+          d.className = `h-2 transition-all ${i === activeIdx ? "w-6 bg-black" : "w-2 bg-gray-300"}`;
+        });
+      }
     }, { passive: true });
   }
 
@@ -501,7 +652,10 @@ function startSliderAutoplay(slider, delay = 5000) {
     slider.scrollTo({ left: atEnd ? 0 : slider.scrollLeft + amount, behavior: "smooth" });
   };
 
-  const start = () => { clearInterval(slider._autoplay); slider._autoplay = setInterval(step, delay); };
+  const start = () => {
+    clearInterval(slider._autoplay);
+    slider._autoplay = setInterval(step, delay);
+  };
   const stop = () => clearInterval(slider._autoplay);
 
   slider.addEventListener("mouseenter", stop);
