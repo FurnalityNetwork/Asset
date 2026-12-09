@@ -25,7 +25,11 @@
     'share': '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>',
     'newspaper': '<path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8V6Z"/>',
     'search': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
-    'bell': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'
+    'bell': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    'book-open': '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+    'volume': '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    'pause': '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
+    'square': '<rect x="4" y="4" width="16" height="16"/>'
   };
   const icon = n => `<svg class="n-icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -96,8 +100,14 @@
       : `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('n-thumb--empty');this.outerHTML='<span>${label}</span>'">`}</div>`;
   }
   const kicker = r => r ? `<span class="n-kicker">${esc(r.nom)}</span>` : '';
+  const meta = (a, longRead = false) => {
+    const rt = readingTime(a.contenu);
+    const rtLabel = rt ? (longRead ? `${rt} de lecture` : rt) : '';
+    const parts = [timeAgo(a.date_publication), rtLabel].filter(Boolean);
+    return `<span class="n-meta">${esc(parts.join(' · '))}</span>`;
+  };
 
-  /* Métadonnée éditoriale : "Il y a X h | Rubrique" */
+  /* Métadonnée façon BBC News : "Il y a X h | Rubrique" */
   function bbcMeta(a, r, showReadTime = false) {
     const ago = timeAgo(a.date_publication);
     const rt = showReadTime ? readingTime(a.contenu) : '';
@@ -109,6 +119,7 @@
     return `<div class="n-bbc-meta">${pieces.join('<span class="n-bbc-meta-sep">|</span>')}</div>`;
   }
 
+  /* Carte classique du bloc du haut */
   function card(a, opts = {}) {
     const r = rubOf(a);
     const cls = [
@@ -120,10 +131,29 @@
       rubClass(r)
     ].filter(Boolean).join(' ');
 
-    const hideThumb = opts.text || opts.compact;
     return `
       <a class="${cls}" href="${articleUrl(a)}">
-        ${hideThumb ? '' : thumb(a, r)}
+        ${opts.text ? '' : thumb(a, r)}
+        <div>${kicker(r)}</div>
+        <h3 class="n-title">${esc(a.titre)}</h3>
+        ${opts.chapo && isFilled(a.chapo) ? `<p class="n-chapo">${esc(a.chapo)}</p>` : ''}
+        ${meta(a, !!opts.longRead)}
+      </a>`;
+  }
+
+  /* Carte façon BBC News pour les sections sous le bloc du haut */
+  function bbcCard(a, opts = {}) {
+    const r = rubOf(a);
+    const cls = [
+      'n-card',
+      opts.small ? 'n-card--sm' : '',
+      opts.row ? 'n-card--row' : '',
+      rubClass(r)
+    ].filter(Boolean).join(' ');
+
+    return `
+      <a class="${cls}" href="${articleUrl(a)}">
+        ${thumb(a, r)}
         <h3 class="n-title">${esc(a.titre)}</h3>
         ${opts.chapo && isFilled(a.chapo) ? `<p class="n-chapo">${esc(a.chapo)}</p>` : ''}
         ${bbcMeta(a, r, !!opts.longRead)}
@@ -161,7 +191,17 @@
     action: `<button class="n-btn n-btn--dark" type="button" onclick="location.reload()">Actualiser la page</button>`
   });
 
-  /* ---------- Bandeau des rubriques, horloge temps réel & recherche ---------- */
+  /* ---------- 2e & 3e bandeaux : Horloge (Région), rubriques & bouton « Toutes » ---------- */
+  function getRegionLabel() {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      const city = tz.split('/').pop()?.replace(/_/g, ' ');
+      return city || 'Nouméa';
+    } catch {
+      return 'Nouméa';
+    }
+  }
+
   function renderBand(activeSlug, onSearch) {
     const nav = $('#news-nav'); if (!nav) return;
     nav.innerHTML = `<a href="index.html" class="${activeSlug === '' ? 'is-active' : ''}">À la une</a>` +
@@ -169,11 +209,12 @@
 
     const d = $('#news-date');
     if (d) {
+      const regionName = getRegionLabel();
       const updateClock = () => {
         const now = new Date();
         const dateTxt = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
         const timeTxt = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        d.innerHTML = `<span>${esc(dateTxt.charAt(0).toUpperCase() + dateTxt.slice(1))}</span><span class="n-clock">${esc(timeTxt)}</span>`;
+        d.innerHTML = `<span>${esc(dateTxt.charAt(0).toUpperCase() + dateTxt.slice(1))}</span><span class="n-clock">${esc(timeTxt)} <span class="n-clock-region">(${esc(regionName)})</span></span>`;
       };
       updateClock();
       clearInterval(window._nClockTimer);
@@ -188,26 +229,57 @@
     const prevBtn = $('#n-cat-prev');
     const nextBtn = $('#n-cat-next');
     const toggleBtn = $('#n-cat-toggle');
+    const toggleLabel = toggleBtn ? toggleBtn.querySelector('.n-cat-all-label') : null;
     const catsBar = $('#n-band-cats');
 
-    const updateScrollButtons = () => {
-      if (!prevBtn || !nextBtn) return;
-      const canScroll = nav.scrollWidth > nav.clientWidth + 4;
-      prevBtn.hidden = !canScroll || nav.scrollLeft <= 2;
-      nextBtn.hidden = !canScroll || nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2;
+    const updateBarControls = () => {
+      const expanded = catsBar && catsBar.classList.contains('is-expanded');
+      const canScroll = !expanded && (nav.scrollWidth > nav.clientWidth + 4);
+
+      if (prevBtn) prevBtn.hidden = !canScroll || nav.scrollLeft <= 2;
+      if (nextBtn) nextBtn.hidden = !canScroll || nav.scrollLeft + nav.clientWidth >= nav.scrollWidth - 2;
+
+      if (toggleBtn) {
+        const shouldShow = expanded || canScroll;
+        toggleBtn.classList.toggle('is-hidden', !shouldShow);
+        toggleBtn.setAttribute('aria-hidden', String(!shouldShow));
+        if (toggleLabel) toggleLabel.textContent = expanded ? 'Réduire' : 'Toutes';
+      }
     };
 
     if (prevBtn) prevBtn.addEventListener('click', () => nav.scrollBy({ left: -240, behavior: 'smooth' }));
     if (nextBtn) nextBtn.addEventListener('click', () => nav.scrollBy({ left: 240, behavior: 'smooth' }));
-    nav.addEventListener('scroll', updateScrollButtons, { passive: true });
-    window.addEventListener('resize', updateScrollButtons, { passive: true });
-    requestAnimationFrame(updateScrollButtons);
+    nav.addEventListener('scroll', updateBarControls, { passive: true });
+    window.addEventListener('resize', updateBarControls, { passive: true });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateBarControls);
+      ro.observe(nav);
+    }
+    requestAnimationFrame(updateBarControls);
 
     if (toggleBtn && catsBar) {
-      toggleBtn.addEventListener('click', () => {
-        const expanded = catsBar.classList.toggle('is-expanded');
-        toggleBtn.setAttribute('aria-expanded', String(expanded));
-        if (!expanded) requestAnimationFrame(updateScrollButtons);
+      const setExpanded = state => {
+        catsBar.classList.toggle('is-expanded', state);
+        toggleBtn.setAttribute('aria-expanded', String(state));
+        updateBarControls();
+      };
+
+      toggleBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        setExpanded(!catsBar.classList.contains('is-expanded'));
+      });
+
+      document.addEventListener('click', e => {
+        if (catsBar.classList.contains('is-expanded') && !catsBar.contains(e.target)) {
+          setExpanded(false);
+        }
+      });
+
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && catsBar.classList.contains('is-expanded')) {
+          setExpanded(false);
+        }
       });
     }
 
@@ -259,7 +331,7 @@
             <a href="index.html" id="n-clear-search">Effacer la recherche</a>
           </div>
           ${matches.length
-            ? `<div class="n-grid2" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${matches.map(a => card(a, { chapo: true })).join('')}</div>`
+            ? `<div class="n-grid2" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${matches.map(a => bbcCard(a, { chapo: true })).join('')}</div>`
             : emptyBox('Aucun résultat trouvé.', {
                 eyebrow: 'Recherche',
                 icon: 'search',
@@ -306,67 +378,28 @@
     const used = new Set();
     const take = n => { const out = []; for (const a of pool) { if (out.length >= n) break; if (!used.has(a.id)) { used.add(a.id); out.push(a); } } return out; };
 
-    /* Grille BBC News 3 colonnes : 1 Une centrale (span 6) + 2 visuels gauche (span 3) + 4 brèves droite (span 3) */
-    const lead = take(1)[0];
-    const leftCol = take(2);
-    const rightCol = take(4);
-    const strip = take(4);
+    /* 1. Bloc du haut conservé exactement comme avant (Lead span 7 + 4 compact side span 5 + strip 4) */
+    const lead = take(1)[0], side = take(4), strip = take(4);
     const lr = rubOf(lead);
-
-    /* Liens connexes à puces sous la une (même rubrique en priorité) */
-    const bulletCandidates = all
-      .filter(x => x.id !== lead.id && String(x.rubrique_id) === String(lead.rubrique_id))
-      .slice(0, 2);
-
     front.innerHTML = `
-      <div class="n-front-left">${leftCol.map(a => card(a, { chapo: true })).join('')}</div>
-      <div class="n-lead ${rubClass(lr)}">
-        <a class="n-card ${rubClass(lr)}" href="${articleUrl(lead)}" style="gap:12px">
+      <div class="n-lead">
+        <a class="n-card ${rubClass(lr)}" href="${articleUrl(lead)}" style="gap:14px">
           ${thumb(lead, lr)}
+          <div>${kicker(lr)}</div>
           <h2 class="n-title">${esc(lead.titre)}</h2>
           ${isFilled(lead.chapo) ? `<p class="n-chapo">${esc(lead.chapo)}</p>` : ''}
-          ${bbcMeta(lead, lr, true)}
+          ${meta(lead, true)}
         </a>
-        ${bulletCandidates.length ? `<div class="n-lead-bullets">${bulletCandidates.map(b => `<a href="${articleUrl(b)}">${esc(b.titre)}</a>`).join('')}</div>` : ''}
       </div>
-      <div class="n-side">${rightCol.map((a, idx) => card(a, { compact: true, chapo: idx === 0 })).join('')}</div>`;
-
+      <div class="n-side">${side.map(a => card(a, { compact: true })).join('')}</div>`;
     const stripBox = $('#n-strip');
     if (stripBox) stripBox.innerHTML = strip.map(a => card(a, { text: true })).join('');
 
-    /* Bande sombre (#0f1115 — Sélection de la rédaction) */
-    const darkBand = $('#n-dark-band');
-    const darkItems = take(4);
-    if (darkBand && darkItems.length >= 2) {
-      darkBand.hidden = false;
-      darkBand.innerHTML = `
-        <div class="n-wrap">
-          <div class="n-dark-head">
-            <h2>Sélection de la rédaction</h2>
-            <span>Dossiers &amp; Antennes</span>
-          </div>
-          <div class="n-dark-grid">
-            ${darkItems.map(a => {
-              const r = rubOf(a);
-              return `
-                <a class="n-dark-card ${rubClass(r)}" href="${articleUrl(a)}">
-                  ${thumb(a, r)}
-                  <div class="n-dark-card-body">
-                    <h3 class="n-title">${esc(a.titre)}</h3>
-                    ${isFilled(a.chapo) ? `<p class="n-chapo">${esc(a.chapo)}</p>` : ''}
-                    ${bbcMeta(a, r, false)}
-                  </div>
-                </a>`;
-            }).join('')}
-          </div>
-        </div>`;
-    }
-
-    /* Plus d'infos + Fil Dernières infos */
+    /* 2. Suite façon BBC News : Plus d'infos + Dernières infos */
     const more = take(6);
     const moreBox = $('#n-more');
     if (more.length) {
-      moreBox.innerHTML = more.map(a => card(a, { chapo: true })).join('');
+      moreBox.innerHTML = more.map(a => bbcCard(a, { chapo: true })).join('');
     } else {
       moreBox.innerHTML = `<div style="grid-column:1/-1">${emptyBox('Plus d’articles très bientôt.', {
         eyebrow: 'À suivre',
@@ -376,20 +409,26 @@
     const feedBox = $('#n-feed-list');
     if (feedBox) feedBox.innerHTML = feedList(all.slice(0, 8));
 
-    /* Classement : Les plus lus (1 à 5) */
+    /* 3. Classement BBC News : Les plus lus (1 à 5) */
     const mostReadSec = $('#n-most-read-sec');
     const mostReadBox = $('#n-most-read');
     const topFive = pool.slice(0, 5);
     if (mostReadSec && mostReadBox && topFive.length >= 3) {
       mostReadSec.hidden = false;
-      mostReadBox.innerHTML = topFive.map((a, idx) => `
-        <a class="n-most-item" href="${articleUrl(a)}">
-          <span class="n-most-num">${idx + 1}</span>
-          <h3 class="n-title">${esc(a.titre)}</h3>
-        </a>`).join('');
+      mostReadBox.innerHTML = topFive.map((a, idx) => {
+        const r = rubOf(a);
+        return `
+          <a class="n-most-item ${rubClass(r)}" href="${articleUrl(a)}">
+            <span class="n-most-num">${idx + 1}</span>
+            <div class="n-most-item-body">
+              <h3 class="n-title">${esc(a.titre)}</h3>
+              ${bbcMeta(a, r, false)}
+            </div>
+          </a>`;
+      }).join('');
     }
 
-    /* Blocs par rubrique */
+    /* 4. Rubriques façon BBC News */
     const rubsBox = $('#n-rubs');
     rubsBox.innerHTML = RUBS.map(r => {
       const items = all.filter(a => String(a.rubrique_id) === String(r.id)).slice(0, 4);
@@ -398,8 +437,8 @@
         <section class="n-section ${rubClass(r)}">
           <div class="n-sec-head"><h2>${esc(r.nom)}</h2><a href="${rubUrl(r)}">Toute la rubrique ${icon('arrow-right')}</a></div>
           <div class="n-rub">
-            <div class="n-big">${card(items[0], { chapo: true })}</div>
-            <div class="n-rest">${items.slice(1).map(a => card(a, { row: true })).join('')}</div>
+            <div class="n-big">${bbcCard(items[0], { chapo: true })}</div>
+            <div class="n-rest">${items.slice(1).map(a => bbcCard(a, { row: true })).join('')}</div>
           </div>
         </section>`;
     }).join('');
@@ -444,13 +483,13 @@
     }
     box.innerHTML = `
       <div class="n-rub" style="margin-bottom:36px">
-        <div class="n-big">${card(list[0], { chapo: true })}</div>
-        <div class="n-rest">${list.slice(1, 4).map(a => card(a, { row: true })).join('')}</div>
+        <div class="n-big">${bbcCard(list[0], { chapo: true })}</div>
+        <div class="n-rest">${list.slice(1, 4).map(a => bbcCard(a, { row: true })).join('')}</div>
       </div>
-      ${list.length > 4 ? `<div class="n-sec-head"><h2>Plus d’articles</h2></div><div class="n-grid2" style="grid-template-columns:repeat(3,1fr)">${list.slice(4).map(a => card(a, { small: true })).join('')}</div>` : ''}`;
+      ${list.length > 4 ? `<div class="n-sec-head"><h2>Plus d’articles</h2></div><div class="n-grid2" style="grid-template-columns:repeat(3,1fr)">${list.slice(4).map(a => bbcCard(a, { small: true })).join('')}</div>` : ''}`;
   }
 
-  /* ---------- Article ---------- */
+  /* ---------- Article (avec Mode lecture, A-/A+ et Synthèse vocale) ---------- */
   async function pageArticle() {
     const [rr, ar] = await Promise.all([load('/api/news/rubriques'), load('/api/news/articles')]);
     RUBS = rr.data.slice().sort((a, b) => (Number(a.ordre) || 0) - (Number(b.ordre) || 0));
@@ -485,6 +524,8 @@
       }, { passive: true });
     }
 
+    const supportsTTS = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+
     box.className = 'n-article-wrap ' + rubClass(r);
     box.innerHTML = `
       <article class="n-article">
@@ -497,19 +538,150 @@
           ${isFilled(a.source) ? `<span>Source : <b>${esc(a.source)}</b></span>` : ''}
           ${rt ? `<span><b>${esc(rt)} de lecture</b></span>` : ''}
         </div>
+
+        <!-- Barre d'outils de lecture officielle -->
+        <div class="n-reader-bar" role="toolbar" aria-label="Outils de lecture">
+          <div class="n-reader-group">
+            <button type="button" class="n-tool-btn" id="n-reader-mode" aria-pressed="false" title="Activer le mode lecture sans distraction">
+              ${icon('book-open')} <span>Mode lecture</span>
+            </button>
+            <button type="button" class="n-tool-btn" id="n-font-dec" aria-label="Réduire la taille du texte" title="Réduire la taille du texte">A-</button>
+            <span class="n-font-level" id="n-font-level">100%</span>
+            <button type="button" class="n-tool-btn" id="n-font-inc" aria-label="Agrandir la taille du texte" title="Agrandir la taille du texte">A+</button>
+          </div>
+          ${supportsTTS ? `
+            <div class="n-reader-group">
+              <span class="n-tts-status" id="n-tts-status" hidden>Lecture audio</span>
+              <button type="button" class="n-tool-btn" id="n-tts-play" title="Écouter l'article en synthèse vocale">
+                ${icon('volume')} <span id="n-tts-label">Écouter</span>
+              </button>
+              <button type="button" class="n-tool-btn" id="n-tts-stop" hidden title="Arrêter la lecture vocale">
+                ${icon('square')} <span>Arrêter</span>
+              </button>
+            </div>` : ''}
+        </div>
+
         ${imgSrc ? `<figure class="n-figure"><img src="${esc(imgSrc)}" alt="${esc(a.titre)}"></figure>` : ''}
-        <div class="n-body">${paras.map(p => `<p>${esc(p)}</p>`).join('') || ''}</div>
+        <div class="n-body" id="n-article-body">${paras.map(p => `<p>${esc(p)}</p>`).join('') || ''}</div>
         <div class="n-share">
           ${navigator.share ? `<button class="n-btn n-btn--dark" id="n-native-share" type="button">${icon('share')} Partager</button>` : ''}
           <button class="n-btn n-btn--dark" id="n-copy" type="button">${icon('link')} Copier le lien</button>
           <a class="n-btn" href="mailto:${MAIL}?subject=${encodeURIComponent('Précision sur : ' + a.titre)}">${icon('mail')} Signaler une erreur</a>
         </div>
-        ${related.length ? `<section class="n-more"><div class="n-sec-head"><h2>À lire aussi</h2></div><div class="n-three">${related.map(x => card(x, { small: true })).join('')}</div></section>` : ''}
+        ${related.length ? `<section class="n-more"><div class="n-sec-head"><h2>À lire aussi</h2></div><div class="n-three">${related.map(x => bbcCard(x, { small: true })).join('')}</div></section>` : ''}
       </article>
       <aside class="n-feed" style="top:96px">
         <div class="n-feed-head"><h3>Dernières infos</h3></div>
         <div class="n-feed-list">${feedList(latest)}</div>
       </aside>`;
+
+    /* 1. Mode lecture */
+    const readerBtn = $('#n-reader-mode');
+    if (readerBtn) {
+      readerBtn.addEventListener('click', () => {
+        const active = box.classList.toggle('is-reader-mode');
+        readerBtn.classList.toggle('is-active', active);
+        readerBtn.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    /* 2. Agrandir / Rétrécir le texte */
+    const SIZES = [
+      { px: '15.5px', label: '90%' },
+      { px: '17.5px', label: '100%' },
+      { px: '19.5px', label: '110%' },
+      { px: '21.5px', label: '125%' },
+      { px: '23.5px', label: '135%' }
+    ];
+    let sizeIdx = Math.min(SIZES.length - 1, Math.max(0, Number(localStorage.getItem('fn_font_idx') ?? 1)));
+    const bodyEl = $('#n-article-body');
+    const decBtn = $('#n-font-dec');
+    const incBtn = $('#n-font-inc');
+    const lvlEl = $('#n-font-level');
+
+    const applyFontSize = () => {
+      if (bodyEl) bodyEl.style.setProperty('--article-font-size', SIZES[sizeIdx].px);
+      if (lvlEl) lvlEl.textContent = SIZES[sizeIdx].label;
+      if (decBtn) decBtn.disabled = sizeIdx <= 0;
+      if (incBtn) incBtn.disabled = sizeIdx >= SIZES.length - 1;
+      try { localStorage.setItem('fn_font_idx', String(sizeIdx)); } catch {}
+    };
+    applyFontSize();
+
+    if (decBtn) decBtn.addEventListener('click', () => {
+      if (sizeIdx > 0) { sizeIdx--; applyFontSize(); }
+    });
+    if (incBtn) incBtn.addEventListener('click', () => {
+      if (sizeIdx < SIZES.length - 1) { sizeIdx++; applyFontSize(); }
+    });
+
+    /* 3. Synthèse vocale (Web Speech API FR) */
+    if (supportsTTS) {
+      const playBtn = $('#n-tts-play');
+      const stopBtn = $('#n-tts-stop');
+      const statusEl = $('#n-tts-status');
+      const fullText = [a.titre, isFilled(a.chapo) ? a.chapo : '', ...paras].filter(Boolean).join('. ');
+
+      const resetTTSUI = () => {
+        if (playBtn) {
+          playBtn.classList.remove('is-active');
+          playBtn.innerHTML = `${icon('volume')} <span id="n-tts-label">Écouter</span>`;
+        }
+        if (stopBtn) stopBtn.hidden = true;
+        if (statusEl) statusEl.hidden = true;
+      };
+
+      const startSpeaking = () => {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(fullText);
+        utter.lang = 'fr-FR';
+        utter.rate = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        const frVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('fr') && /thomas|audrey|am[eé]lie|google|natural/i.test(v.name))
+          || voices.find(v => v.lang && v.lang.toLowerCase().startsWith('fr'));
+        if (frVoice) utter.voice = frVoice;
+
+        utter.onstart = () => {
+          if (playBtn) {
+            playBtn.classList.add('is-active');
+            playBtn.innerHTML = `${icon('pause')} <span id="n-tts-label">Pause</span>`;
+          }
+          if (stopBtn) stopBtn.hidden = false;
+          if (statusEl) { statusEl.textContent = 'Lecture audio'; statusEl.hidden = false; }
+        };
+        utter.onend = resetTTSUI;
+        utter.onerror = resetTTSUI;
+
+        window.speechSynthesis.speak(utter);
+      };
+
+      if (playBtn) {
+        playBtn.addEventListener('click', () => {
+          const synth = window.speechSynthesis;
+          if (synth.speaking && !synth.paused) {
+            synth.pause();
+            playBtn.innerHTML = `${icon('volume')} <span id="n-tts-label">Reprendre</span>`;
+            if (statusEl) statusEl.textContent = 'En pause';
+          } else if (synth.paused) {
+            synth.resume();
+            playBtn.innerHTML = `${icon('pause')} <span id="n-tts-label">Pause</span>`;
+            if (statusEl) statusEl.textContent = 'Lecture audio';
+          } else {
+            startSpeaking();
+          }
+        });
+      }
+
+      if (stopBtn) {
+        stopBtn.addEventListener('click', () => {
+          window.speechSynthesis.cancel();
+          resetTTSUI();
+        });
+      }
+
+      window.addEventListener('beforeunload', () => window.speechSynthesis.cancel());
+    }
 
     const nativeShare = $('#n-native-share');
     if (nativeShare) nativeShare.addEventListener('click', () => {
