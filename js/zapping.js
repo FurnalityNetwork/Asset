@@ -26,23 +26,20 @@ const CHANNEL_COLOR_FALLBACKS = {
   "--obf-primary": "#944613"
 };
 
-const RADIO_INDIGO_COLOR = "#4F46E5";
-
 const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
-let allShowsData = [];
-let allDiffusionsData = [];
-let activeFormatFilter = "ALL";
-let activeChannelFilter = "ALL";
-let activeSearchQuery = "";
+function getRadioColor() {
+  const fromCss = getComputedStyle(document.documentElement).getPropertyValue("--rdo-indigo").trim();
+  return fromCss || "#5a189a";
+}
 
 function getChannelColor(name, role = "") {
-  if (String(role).trim().toUpperCase() === "RDO") return RADIO_INDIGO_COLOR;
+  if (String(role).trim().toUpperCase() === "RDO") return getRadioColor();
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
   if (lower.startsWith("furnality radio") || lower.startsWith("rff") || lower.startsWith("radio francophone")) {
-    return RADIO_INDIGO_COLOR;
+    return getRadioColor();
   }
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
   if (!key) return "#000000";
@@ -101,6 +98,12 @@ function clearHistory() {
   } catch (e) {}
   renderContinueWatching(allShowsData, allDiffusionsData);
 }
+
+let allShowsData = [];
+let allDiffusionsData = [];
+let activeFormatFilter = "ALL";
+let activeChannelFilter = "ALL";
+let activeSearchQuery = "";
 
 function applyUrlParams() {
   const params = new URLSearchParams(window.location.search);
@@ -334,12 +337,18 @@ function buildUniqueSeriesList(shows) {
   };
 }
 
-// Vignettes des programmes : affiche uniquement l'affiche du programme (show.image)
+// Cartes d'émissions :
+// [nom de la série] (GRAND TEXT / BOLD)
+// [nom de la chaîne] - [nom du studio de production] (MOYEN TEXT / REGULAR)
+// [synopsis] (PETIT TEXT / REGULAR)
 function createShowCardElement(show, broadcaster, stat, options = {}) {
   const { extraClass = "", onWhite = false } = options;
   const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
   const podcast = isPodcastShow(show, broadcaster);
-  const epCountLabel = stat && stat.count > 1 ? `${stat.count} épisodes` : "";
+
+  const channelName = broadcaster ? String(broadcaster.nom).trim() : "Zapping";
+  const studioName = isFilled(show.production) ? String(show.production).trim() : "";
+  const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
 
   const card = document.createElement("article");
   card.className = `bbc-show-card ${onWhite ? "bbc-show-card--on-white" : ""} ${extraClass}`.trim();
@@ -355,30 +364,18 @@ function createShowCardElement(show, broadcaster, stat, options = {}) {
       </a>
     ` : ""}
 
-    <div class="p-5 flex flex-col justify-between flex-1 gap-4">
-      <div class="space-y-2">
-        <div class="meta-strip">
-          <span class="font-bold text-black">${esc(broadcaster ? broadcaster.nom : "Zapping")}</span>
-          <span class="meta-sep" aria-hidden="true"></span>
-          <span>${esc(isFilled(show.production) ? show.production : (podcast ? "Podcast" : "Programme"))}</span>
-          ${epCountLabel ? `<span class="meta-sep" aria-hidden="true"></span><span>${esc(epCountLabel)}</span>` : ""}
-        </div>
+    <div class="p-5 flex flex-col flex-1 gap-1.5">
+      <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
+        <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
+      </h3>
 
-        <h3 class="bbc-show-title">
-          <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
-        </h3>
+      <p class="text-sm font-normal text-[#262626] leading-snug">
+        ${esc(channelAndStudio)}
+      </p>
 
-        <p class="text-sm text-[#525252] leading-relaxed line-clamp-2">
-          ${esc(show.description || "Aucune description disponible.")}
-        </p>
-      </div>
-
-      <div class="pt-2 border-t border-[#e2e2e2] flex items-center justify-between">
-        <a href="watch.html?id=${encodeURIComponent(show.id)}" class="text-xs font-bold uppercase tracking-wider text-black hover:text-[#c8102e] inline-flex items-center gap-1.5 transition-colors">
-          <span>${podcast ? "Écouter" : "Regarder"}</span>
-          <i data-lucide="arrow-right" width="14" height="14"></i>
-        </a>
-      </div>
+      <p class="text-xs font-normal text-[#525252] leading-relaxed line-clamp-3 mt-1">
+        ${esc(show.description || "Aucune description disponible.")}
+      </p>
     </div>
   `;
 
@@ -419,9 +416,9 @@ function renderContinueWatching(shows, diffusions) {
     const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
     const podcast = isPodcastShow(show, broadcaster);
 
-    const epTag = isFilled(show.episode_name)
-      ? show.episode_name
-      : (isFilled(show.episode) ? `Épisode ${show.episode}` : "En cours");
+    const channelName = broadcaster ? String(broadcaster.nom).trim() : "Zapping";
+    const studioName = isFilled(show.production) ? String(show.production).trim() : "";
+    const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
 
     const card = document.createElement("article");
     card.className = "bbc-show-card bbc-show-card--on-white";
@@ -436,23 +433,16 @@ function renderContinueWatching(shows, diffusions) {
           </span>
         </a>
       ` : ""}
-      <div class="p-5 flex flex-col justify-between flex-1 gap-3">
-        <div class="space-y-1.5">
-          <div class="meta-strip">
-            <span class="font-bold text-black">${esc(broadcaster ? broadcaster.nom : "Zapping")}</span>
-            <span class="meta-sep" aria-hidden="true"></span>
-            <span>${esc(epTag)}</span>
-          </div>
-          <h3 class="bbc-show-title">
-            <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
-          </h3>
-        </div>
-        <div class="pt-2 border-t border-[#e2e2e2]">
-          <a href="watch.html?id=${encodeURIComponent(show.id)}" class="text-xs font-bold uppercase tracking-wider text-black hover:text-[#c8102e] inline-flex items-center gap-1.5 transition-colors">
-            <span>Reprendre</span>
-            <i data-lucide="arrow-right" width="14" height="14"></i>
-          </a>
-        </div>
+      <div class="p-5 flex flex-col flex-1 gap-1.5">
+        <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
+          <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
+        </h3>
+        <p class="text-sm font-normal text-[#262626] leading-snug">
+          ${esc(channelAndStudio)}
+        </p>
+        <p class="text-xs font-normal text-[#525252] leading-relaxed line-clamp-3 mt-1">
+          ${esc(show.description || "Aucune description disponible.")}
+        </p>
       </div>
     `;
     grid.appendChild(card);
