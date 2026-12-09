@@ -32,13 +32,13 @@ const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
 function getChannelColor(name) {
-  if (!name) return "#000000";
+  if (!name) return "#111827";
   const lower = String(name).trim().toLowerCase();
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
-  if (!key) return "#000000";
+  if (!key) return "#111827";
   const varName = CHANNEL_COLOR_VARS[key];
   const fromCss = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
-  return fromCss || CHANNEL_COLOR_FALLBACKS[varName] || "#000000";
+  return fromCss || CHANNEL_COLOR_FALLBACKS[varName] || "#111827";
 }
 
 function esc(value) {
@@ -189,17 +189,20 @@ async function initWatchPage() {
 function renderMetadata(show, broadcaster, channelColor) {
   const pill = document.getElementById("hero-pill");
   const mediaTitle = document.getElementById("media-title");
+  const epSubtitle = document.getElementById("episode-subtitle");
   const mediaDesc = document.getElementById("media-description");
   const episodeTitleEl = document.getElementById("episode-title");
   const badgeSeasonEpisode = document.getElementById("badge-season-episode");
   const badgeProduction = document.getElementById("badge-production");
+  const logoWrap = document.getElementById("broadcaster-logo-wrap");
   const logoImg = document.getElementById("broadcaster-logo");
   const badgeBroadcaster = document.getElementById("badge-broadcaster");
+  const channelLink = document.getElementById("channel-catalog-link");
 
   if (pill) {
     pill.textContent = broadcaster ? broadcaster.nom : "Zapping";
     pill.style.backgroundColor = channelColor;
-    pill.style.color = "#fff";
+    pill.style.color = "#ffffff";
   }
 
   if (mediaTitle) {
@@ -207,12 +210,18 @@ function renderMetadata(show, broadcaster, channelColor) {
     document.title = `${show.nom} — Zapping by Furnality`;
   }
 
+  const epName = episodeTitle(show);
+  if (epSubtitle && epName && epName !== show.nom) {
+    epSubtitle.textContent = epName;
+    epSubtitle.classList.remove("hidden");
+  }
+
   if (mediaDesc) {
     mediaDesc.textContent = isFilled(show.description) ? show.description : "";
   }
 
   if (episodeTitleEl) {
-    episodeTitleEl.textContent = episodeTitle(show);
+    episodeTitleEl.textContent = epName;
   }
 
   if (badgeSeasonEpisode) {
@@ -228,14 +237,18 @@ function renderMetadata(show, broadcaster, channelColor) {
   }
 
   if (broadcaster && isFilled(broadcaster.logo)) {
-    if (logoImg) {
+    if (logoImg && logoWrap) {
       logoImg.src = broadcaster.logo;
       logoImg.alt = broadcaster.nom;
-      logoImg.classList.remove("hidden");
+      logoWrap.classList.remove("hidden");
     }
   } else if (broadcaster && badgeBroadcaster) {
     badgeBroadcaster.textContent = broadcaster.nom;
     badgeBroadcaster.classList.remove("hidden");
+  }
+
+  if (channelLink && broadcaster) {
+    channelLink.href = `index.html?channel=${encodeURIComponent(broadcaster.id)}#programmes`;
   }
 }
 
@@ -248,7 +261,7 @@ function renderVideoPlayer(show) {
   if (isFilled(embedUrl)) {
     if (embedUrl.toLowerCase().endsWith(".mp4")) {
       wrapper.innerHTML = `
-        <div class="relative w-full bg-black border border-gray-200">
+        <div class="relative w-full bg-black border border-white/15">
           <video controls controlsList="nodownload" class="w-full aspect-video bg-black" poster="${isFilled(show.image) ? esc(show.image) : ""}">
             <source src="${esc(embedUrl)}" type="video/mp4">
             Votre navigateur ne supporte pas la lecture de cette vidéo.
@@ -265,16 +278,16 @@ function renderVideoPlayer(show) {
       }
 
       wrapper.innerHTML = `
-        <div class="relative w-full aspect-video overflow-hidden bg-black border border-gray-200">
+        <div class="relative w-full aspect-video overflow-hidden bg-black border border-white/15">
           <iframe src="${esc(embedUrl)}" title="${esc(show.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
         </div>
       `;
     }
   } else {
     wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-gray-50 border border-gray-200 flex flex-col items-center justify-center gap-3 text-center p-8">
+      <div class="aspect-video w-full bg-white/5 border border-white/15 flex flex-col items-center justify-center gap-3 text-center p-8">
         <i data-lucide="video-off" class="w-10 h-10 text-gray-400"></i>
-        <p class="text-sm text-gray-500 font-mono">Le flux vidéo pour cette émission n'est pas accessible directement.</p>
+        <p class="text-sm text-gray-300 font-mono">Le flux vidéo pour cette émission n'est pas accessible directement.</p>
       </div>
     `;
   }
@@ -285,8 +298,8 @@ function renderAudioPlayer(show) {
   if (!wrapper) return;
 
   wrapper.innerHTML = `
-    <div class="show-card bg-white p-6 md:p-8 flex flex-col md:flex-row items-center gap-6">
-      <div class="w-full md:w-72 aspect-video flex-shrink-0 bg-gray-50 border border-gray-200 overflow-hidden">
+    <div class="watch-side-panel p-6 md:p-8 flex flex-col md:flex-row items-center gap-6">
+      <div class="w-full md:w-72 aspect-video flex-shrink-0 bg-black border border-white/15 overflow-hidden">
         ${isFilled(show.image)
           ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full h-full object-cover" />`
           : `<div class="w-full h-full flex items-center justify-center text-gray-400"><i data-lucide="radio" class="w-12 h-12"></i></div>`
@@ -294,20 +307,20 @@ function renderAudioPlayer(show) {
       </div>
 
       <div class="flex-grow w-full space-y-3 text-center md:text-left">
-        <span class="show-category">Podcast / Flux radio</span>
-        <h2 class="text-xl md:text-2xl font-bold text-black leading-snug">${esc(episodeTitle(show))}</h2>
+        <span class="text-[11px] font-mono uppercase tracking-widest text-gray-400">Podcast / Flux audio</span>
+        <h2 class="text-xl md:text-2xl font-bold text-white leading-snug">${esc(episodeTitle(show))}</h2>
 
         ${isFilled(show.podcast_url) ? (() => {
           const spotify = String(show.podcast_url).match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(episode|show|track|playlist)\/([A-Za-z0-9]+)/);
           if (spotify) {
-            return `<iframe src="https://open.spotify.com/embed/${spotify[1]}/${spotify[2]}" title="${esc(episodeTitle(show))}" class="w-full border-0" style="height:152px" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`;
+            return `<iframe src="https://open.spotify.com/embed/${spotify[1]}/${spotify[2]}?theme=0" title="${esc(episodeTitle(show))}" class="w-full border-0" style="height:152px" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`;
           }
           return `<audio controls class="w-full">
             <source src="${esc(show.podcast_url)}" type="audio/mpeg">
             Votre navigateur ne prend pas en charge le lecteur audio.
           </audio>`;
         })() : `
-          <p class="text-xs font-mono text-gray-500">Le fichier audio pour ce podcast n'est pas disponible en lecture directe.</p>
+          <p class="text-xs font-mono text-gray-400">Le fichier audio pour ce podcast n'est pas disponible en lecture directe.</p>
         `}
       </div>
     </div>
@@ -363,21 +376,21 @@ function renderEpisodes(currentShow, allShows, isPodcast) {
 
   const upnext = document.getElementById("upnext");
   const upnextList = document.getElementById("upnext-list");
-  const coming = idx >= 0 ? episodes.slice(idx + 1, idx + 5) : [];
+  const coming = idx >= 0 ? episodes.slice(idx + 1, idx + 4) : [];
   if (upnext && upnextList && coming.length) {
     upnextList.innerHTML = "";
     coming.forEach(e => {
       const link = document.createElement("a");
       link.href = `watch.html?id=${encodeURIComponent(e.id)}`;
-      link.className = "flex items-center gap-3 group";
+      link.className = "flex items-center gap-3 group p-1.5 -mx-1.5 hover:bg-white/5 transition-colors";
       link.innerHTML = `
         ${isFilled(e.image)
-          ? `<img src="${esc(e.image)}" alt="" loading="lazy" class="w-24 aspect-video object-cover flex-shrink-0 border border-gray-200" />`
-          : `<div class="w-24 aspect-video flex-shrink-0 bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-400"><i data-lucide="${isPodcast ? "mic" : "play"}" class="w-4 h-4"></i></div>`
+          ? `<img src="${esc(e.image)}" alt="" loading="lazy" class="w-24 aspect-video object-cover flex-shrink-0 border border-white/15" />`
+          : `<div class="w-24 aspect-video flex-shrink-0 bg-white/5 border border-white/15 flex items-center justify-center text-gray-400"><i data-lucide="${isPodcast ? "mic" : "play"}" class="w-4 h-4"></i></div>`
         }
         <div class="min-w-0">
           <p class="text-[10px] font-mono uppercase tracking-wider text-gray-400">${esc(episodeLabel(e))}</p>
-          <p class="text-sm font-bold text-black leading-snug group-hover:text-[#c8102e] transition-colors">${esc(episodeTitle(e))}</p>
+          <p class="text-sm font-bold text-white leading-snug group-hover:underline line-clamp-2">${esc(episodeTitle(e))}</p>
         </div>
       `;
       upnextList.appendChild(link);
@@ -434,25 +447,25 @@ function createEpisodeCard(show, isActive, isPodcast) {
   card.href = `watch.html?id=${encodeURIComponent(show.id)}`;
   card.className = "show-card";
   if (isActive) {
-    card.style.borderColor = "#111";
-    card.style.boxShadow = "inset 0 0 0 1px #111";
+    card.style.borderColor = "#111827";
+    card.style.boxShadow = "inset 0 0 0 1px #111827";
   }
 
   card.innerHTML = `
-    <div class="show-body">
-      <div class="flex items-start gap-4">
-        ${isFilled(show.image) ? `<img src="${esc(show.image)}" alt="" loading="lazy" class="w-28 aspect-video object-cover flex-shrink-0 border border-gray-200" />` : ""}
-        <div class="min-w-0 flex-grow">
-          <div class="show-header">
-            <span class="show-category">${esc(episodeLabel(show))}</span>
-            ${isActive ? `<span class="show-channel-badge">En cours</span>` : ""}
-          </div>
-          <h4 class="show-title flex items-start gap-2 mb-0">
-            <i data-lucide="${isPodcast ? "mic" : "play"}" class="w-4 h-4 mt-1 flex-shrink-0"></i>
-            <span>${esc(episodeTitle(show))}</span>
-          </h4>
-        </div>
+    ${isFilled(show.image) ? `
+      <div class="show-image-container">
+        <img src="${esc(show.image)}" alt="" loading="lazy" class="show-image" />
       </div>
+    ` : ""}
+    <div class="show-body">
+      <div class="show-header">
+        <span class="show-category">${esc(episodeLabel(show))}</span>
+        ${isActive ? `<span class="show-channel-badge">En cours</span>` : ""}
+      </div>
+      <h4 class="show-title flex items-start gap-2 mb-0">
+        <i data-lucide="${isPodcast ? "mic" : "play"}" class="w-4 h-4 mt-1 flex-shrink-0"></i>
+        <span>${esc(episodeTitle(show))}</span>
+      </h4>
     </div>
   `;
 
@@ -506,9 +519,14 @@ function renderChannelShows(currentShow, allShows, broadcaster) {
 
     card.innerHTML = `
       ${isFilled(show.image) ? `
-        <div class="show-image-container">
+        <a href="watch.html?id=${encodeURIComponent(show.id)}" class="show-image-container block">
           <img src="${esc(show.image)}" alt="${esc(show.nom)}" class="show-image" loading="lazy" />
-        </div>
+          ${broadcaster && isFilled(broadcaster.logo) ? `
+            <span class="show-image-bug">
+              <img src="${esc(broadcaster.logo)}" alt="${esc(broadcaster.nom)}" class="h-4 w-auto object-contain" />
+            </span>
+          ` : ""}
+        </a>
       ` : ""}
 
       <div class="show-body">
@@ -519,7 +537,7 @@ function renderChannelShows(currentShow, allShows, broadcaster) {
 
         <h4 class="show-title">${esc(show.nom)}</h4>
 
-        <p class="show-desc line-clamp-3">${esc(show.description || "")}</p>
+        <p class="show-desc line-clamp-2">${esc(show.description || "")}</p>
 
         <div class="show-actions">
           <a href="watch.html?id=${encodeURIComponent(show.id)}" class="show-action-btn">
@@ -538,10 +556,10 @@ function renderError(message) {
 
   if (wrapper) {
     wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-gray-50 border border-gray-200 flex flex-col items-center justify-center gap-3 text-center p-8">
-        <i data-lucide="alert-circle" class="w-10 h-10 text-[#c8102e]"></i>
-        <p class="text-sm text-gray-600 font-mono">${esc(message)}</p>
-        <a href="https://furnality.pages.dev/Zapping" class="inline-block mt-2 px-4 py-2 bg-black text-white text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] transition-colors">
+      <div class="aspect-video w-full bg-white/5 border border-white/15 flex flex-col items-center justify-center gap-3 text-center p-8">
+        <i data-lucide="alert-circle" class="w-10 h-10 text-[#FF1D25]"></i>
+        <p class="text-sm text-gray-300 font-mono">${esc(message)}</p>
+        <a href="index.html" class="inline-block mt-2 px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-gray-200 transition-colors">
           Retourner au catalogue Zapping
         </a>
       </div>
