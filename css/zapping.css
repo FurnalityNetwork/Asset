@@ -1,6 +1,5 @@
 /* ==========================================================================
    ZAPPING BY FURNALITY — Architecture BBC iPlayer & Éditoriale
-   (La barre de navigation globale <header> est gérée nativement par global.css)
    ========================================================================== */
 
 :root {
@@ -19,6 +18,38 @@
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* --- Couleurs des pôles sur le bandeau principal --- */
+header .service-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 100%;
+  border-top: 0 !important;
+  border-bottom: 4px solid transparent !important;
+  box-shadow: none !important;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+header .service-nav-link::before,
+header .service-nav-link::after {
+  content: none !important;
+  display: none !important;
+}
+
+header .service-nav-link.accent-furnality { --nav-accent: #c8102e; }
+header .service-nav-link.accent-tv        { --nav-accent: var(--cos-primary, #0055ff); }
+header .service-nav-link.accent-radio     { --nav-accent: var(--rdo-indigo, #5a189a); }
+header .service-nav-link.accent-news      { --nav-accent: var(--sos-primary, #ff1d25); }
+header .service-nav-link.accent-obc       { --nav-accent: #000000; }
+header .service-nav-link.accent-cran      { --nav-accent: var(--cyan, #0edfeb); }
+
+header .service-nav-link:hover,
+header .service-nav-link:focus-visible,
+header .service-nav-link[aria-current="page"] {
+  border-bottom-color: var(--nav-accent, #000000) !important;
 }
 
 /* --- Sous-bandeau Zapping --- */
