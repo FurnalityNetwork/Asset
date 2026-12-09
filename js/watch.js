@@ -434,7 +434,7 @@ function renderLivePlayer(channel, isActive) {
   `;
 }
 
-// Panneau latéral "Autres antennes" (sans mention Direct ni point lumineux)
+// Panneau latéral "Autres antennes"
 function renderOtherLiveChannels(currentChannel, diffusions) {
   const upnext = document.getElementById("upnext");
   const upnextList = document.getElementById("upnext-list");
