@@ -1,0 +1,106 @@
+/* ==========================================================================
+   FURNALITY PORTAL — HOME STYLESHEET (index.html uniquement)
+   Consomme les variables :root chargées depuis zapping.css, cran.css, news.css
+   ========================================================================== */
+
+/* Accents de navigation par pôle */
+.accent-furnality { --link-accent: var(--furnality-black); }
+.accent-tv        { --link-accent: var(--cos-primary, #0055ff); }
+.accent-radio     { --link-accent: var(--rdo-primary, #004dff); }
+.accent-news      { --link-accent: var(--n-red, #ff1d25); }
+.accent-obc       { --link-accent: var(--furnality-black); }
+.accent-cran      { --link-accent: var(--blue, #226b94); }
+
+/* Grille éditoriale asymétrique 5 cartes (p1 lead + p2..p5) */
+.editorial-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: 1fr;
+  grid-template-areas:
+    "p1"
+    "p2"
+    "p3"
+    "p4"
+    "p5";
+}
+
+@media (min-width: 640px) {
+  .editorial-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "p1 p1"
+      "p2 p3"
+      "p4 p5";
+  }
+}
+
+@media (min-width: 1024px) {
+  .editorial-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+      "p1 p1 p2 p3"
+      "p1 p1 p4 p5";
+  }
+}
+
+.area-p1 { grid-area: p1; }
+.area-p2 { grid-area: p2; }
+.area-p3 { grid-area: p3; }
+.area-p4 { grid-area: p4; }
+.area-p5 { grid-area: p5; }
+
+/* Cartes éditoriales */
+.broadcast-card {
+  background: var(--furnality-white);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  text-decoration: none;
+  transition: background-color 150ms ease;
+}
+
+.broadcast-card:hover .card-headline {
+  color: var(--furnality-red);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.22em;
+}
+
+.broadcast-card:hover .card-zoom {
+  transform: scale(1.03);
+}
+
+/* Barre de métadonnées avec filet vertical */
+.meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  line-height: 1.2;
+}
+
+.meta-sep {
+  width: 1px;
+  height: 0.85rem;
+  background-color: #c8c8c8;
+  display: inline-block;
+}
+
+/* Titres de section cliquables */
+.section-heading-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--furnality-black);
+  text-decoration: none;
+}
+
+.section-heading-link:hover {
+  color: var(--furnality-red);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+}
