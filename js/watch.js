@@ -26,17 +26,20 @@ const CHANNEL_COLOR_FALLBACKS = {
   "--obf-primary": "#944613"
 };
 
-const RADIO_INDIGO_COLOR = "#4F46E5";
-
 const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
+function getRadioColor() {
+  const fromCss = getComputedStyle(document.documentElement).getPropertyValue("--rdo-indigo").trim();
+  return fromCss || "#5a189a";
+}
+
 function getChannelColor(name, role = "") {
-  if (String(role).trim().toUpperCase() === "RDO") return RADIO_INDIGO_COLOR;
+  if (String(role).trim().toUpperCase() === "RDO") return getRadioColor();
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
   if (lower.startsWith("furnality radio") || lower.startsWith("rff") || lower.startsWith("radio francophone")) {
-    return RADIO_INDIGO_COLOR;
+    return getRadioColor();
   }
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
   if (!key) return "#000000";
@@ -221,7 +224,7 @@ async function initWatchPage() {
 }
 
 // ============================================================================
-// RENDU DU DIRECT (?live=<id>) — Sans badge "En direct" ni point lumineux
+// RENDU DU DIRECT (?live=<id>)
 // ============================================================================
 
 function renderLiveMetadata(channel, channelColor, isActive) {
@@ -378,7 +381,7 @@ function renderLivePlayer(channel, isActive) {
 
   if (isRadio && parsed.type === "iframe" && !streamUrl.includes("youtube.com/embed") && !streamUrl.includes("player.twitch.tv")) {
     wrapper.innerHTML = `
-      <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #4f46e5);">
+      <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #5a189a);">
         <div class="w-full md:w-64 aspect-video flex-shrink-0 bg-white border border-[#2e2e2e] flex items-center justify-center p-6">
           ${isFilled(channel.logo)
             ? `<img src="${esc(channel.logo)}" alt="${esc(channel.nom)}" class="max-h-full max-w-full object-contain" />`
@@ -480,7 +483,7 @@ function renderOtherLiveChannels(currentChannel, diffusions) {
   upnext.classList.remove("hidden");
 }
 
-// Section inférieure en mode Direct : catalogue des programmes de la chaîne (affiche seule)
+// Section inférieure en mode Direct : catalogue des programmes de la chaîne
 function renderLiveChannelCatalog(channel, allShows) {
   const section = document.getElementById("channel-shows-section");
   const grid = document.getElementById("channel-shows-grid");
@@ -520,9 +523,13 @@ function renderLiveChannelCatalog(channel, allShows) {
   if (section) section.style.display = "";
 
   const colorValue = getChannelColor(channel.nom, channel.role);
+  const channelName = String(channel.nom).trim();
 
   channelShows.forEach(show => {
     const podcast = isPodcastShow(show, channel);
+    const studioName = isFilled(show.production) ? String(show.production).trim() : "";
+    const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
+
     const card = document.createElement("article");
     card.className = "bbc-show-card bbc-show-card--on-white";
     card.style.setProperty("--channel-color", colorValue);
@@ -537,27 +544,18 @@ function renderLiveChannelCatalog(channel, allShows) {
         </a>
       ` : ""}
 
-      <div class="p-5 flex flex-col justify-between flex-1 gap-4">
-        <div class="space-y-2">
-          <div class="meta-strip">
-            <span class="font-bold text-black">${esc(channel.nom)}</span>
-            <span class="meta-sep" aria-hidden="true"></span>
-            <span>${esc(isFilled(show.production) ? show.production : "Programme")}</span>
-          </div>
+      <div class="p-5 flex flex-col flex-1 gap-1.5">
+        <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
+          <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
+        </h3>
 
-          <h3 class="bbc-show-title">
-            <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
-          </h3>
+        <p class="text-sm font-normal text-[#262626] leading-snug">
+          ${esc(channelAndStudio)}
+        </p>
 
-          <p class="text-sm text-[#525252] leading-relaxed line-clamp-2">${esc(show.description || "")}</p>
-        </div>
-
-        <div class="pt-2 border-t border-[#e2e2e2]">
-          <a href="watch.html?id=${encodeURIComponent(show.id)}" class="text-xs font-bold uppercase tracking-wider text-black hover:text-[#c8102e] inline-flex items-center gap-1.5 transition-colors">
-            <span>${podcast ? "Écouter" : "Regarder"}</span>
-            <i data-lucide="arrow-right" width="14" height="14"></i>
-          </a>
-        </div>
+        <p class="text-xs font-normal text-[#525252] leading-relaxed line-clamp-3 mt-1">
+          ${esc(show.description || "Aucune description disponible.")}
+        </p>
       </div>
     `;
 
@@ -693,7 +691,7 @@ function renderAudioPlayer(show) {
   if (!wrapper) return;
 
   wrapper.innerHTML = `
-    <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #4f46e5);">
+    <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #5a189a);">
       <div class="w-full md:w-72 aspect-video flex-shrink-0 bg-black border border-[#2e2e2e] overflow-hidden">
         ${isFilled(show.image)
           ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full h-full object-cover" />`
@@ -855,16 +853,13 @@ function createEpisodeCard(show, isActive, isPodcast, channelColor) {
         </span>
       </div>
     ` : ""}
-    <div class="p-5 flex flex-col justify-between flex-1 gap-3">
-      <div class="space-y-1.5">
-        <div class="meta-strip">
-          <span class="font-bold text-black">${esc(episodeLabel(show))}</span>
-          ${isActive ? `<span class="meta-sep" aria-hidden="true"></span><span class="font-bold text-[#c8102e]">En cours</span>` : ""}
-        </div>
-        <h3 class="bbc-show-title group-hover:underline underline-offset-4">
-          ${esc(episodeTitle(show))}
-        </h3>
-      </div>
+    <div class="p-5 flex flex-col flex-1 gap-1.5">
+      <h3 class="bbc-show-title text-lg font-bold text-black leading-snug group-hover:underline underline-offset-4">
+        ${esc(episodeTitle(show))}
+      </h3>
+      <p class="text-sm font-normal text-[#262626] leading-snug">
+        ${esc(episodeLabel(show))}${isActive ? ` · En cours` : ""}
+      </p>
     </div>
   `;
 
@@ -913,9 +908,13 @@ function renderChannelShows(currentShow, allShows, broadcaster) {
   if (section) section.style.display = "";
 
   const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
+  const channelName = broadcaster ? String(broadcaster.nom).trim() : "Zapping";
 
   channelShows.forEach(show => {
     const podcast = isPodcastShow(show, broadcaster);
+    const studioName = isFilled(show.production) ? String(show.production).trim() : "";
+    const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
+
     const card = document.createElement("article");
     card.className = "bbc-show-card bbc-show-card--on-white";
     card.style.setProperty("--channel-color", colorValue);
@@ -930,27 +929,18 @@ function renderChannelShows(currentShow, allShows, broadcaster) {
         </a>
       ` : ""}
 
-      <div class="p-5 flex flex-col justify-between flex-1 gap-4">
-        <div class="space-y-2">
-          <div class="meta-strip">
-            <span class="font-bold text-black">${esc(broadcaster ? broadcaster.nom : "Zapping")}</span>
-            <span class="meta-sep" aria-hidden="true"></span>
-            <span>${esc(isFilled(show.production) ? show.production : "Programme")}</span>
-          </div>
+      <div class="p-5 flex flex-col flex-1 gap-1.5">
+        <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
+          <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
+        </h3>
 
-          <h3 class="bbc-show-title">
-            <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
-          </h3>
+        <p class="text-sm font-normal text-[#262626] leading-snug">
+          ${esc(channelAndStudio)}
+        </p>
 
-          <p class="text-sm text-[#525252] leading-relaxed line-clamp-2">${esc(show.description || "")}</p>
-        </div>
-
-        <div class="pt-2 border-t border-[#e2e2e2]">
-          <a href="watch.html?id=${encodeURIComponent(show.id)}" class="text-xs font-bold uppercase tracking-wider text-black hover:text-[#c8102e] inline-flex items-center gap-1.5 transition-colors">
-            <span>${podcast ? "Écouter" : "Regarder"}</span>
-            <i data-lucide="arrow-right" width="14" height="14"></i>
-          </a>
-        </div>
+        <p class="text-xs font-normal text-[#525252] leading-relaxed line-clamp-3 mt-1">
+          ${esc(show.description || "Aucune description disponible.")}
+        </p>
       </div>
     `;
 
