@@ -1,9 +1,8 @@
 /* ==========================================================================
    FURNALITY NETWORK — GLOBAL STYLESHEET
-   Charte graphique unifiée, typographies et composants partagés.
+   Socle commun (sans styles spécifiques aux sous-sites TV, News ou CRAN)
    ========================================================================== */
 
-/* Importation des polices locales Caledonian */
 @font-face {
   font-family: 'Caledonian';
   src: url('https://raw.githack.com/FurnalityNetwork/Asset/main/Assets/FONT/CALEDONIAN_FONT/Regular.ttf') format('truetype');
@@ -25,37 +24,30 @@
   font-style: normal;
 }
 
-/* Variables globales & Couleurs d'Antennes */
 :root {
-  /* Identité Visuelle Principale */
-  --color-bg-main: #ffffff;
-  --color-bg-card: #f8f9fa;
-  --color-border-light: #e5e7eb;
-  --color-text-main: #0a0a0a;
+  /* Identité Visuelle Principale Furnality */
+  --furnality-black: #000000;
+  --furnality-white: #ffffff;
+  --furnality-red: #c8102e;
+
+  --color-bg-main: #f8f8f8;
+  --color-bg-card: #ffffff;
+  --color-border-light: #e2e2e2;
+  --color-border-dark: #2e2e2e;
+  --color-text-main: #000000;
   --color-text-muted: #525252;
-  --color-accent-black: #000000;
   --font-main: 'Caledonian', Georgia, -apple-system, BlinkMacSystemFont, serif;
-
-  /* Palette des Canaux du Réseau */
-  --cos-primary: #0055ff;      /* CenterofStream */
-  --d9-mvc-primary: #ff1d25;  /* Direct 9 & MVC */
-  --sgfr-primary: #10d050;    /* Streaming Game FR */
-  --saz-primary: #7f00ff;     /* Stream Animation Zone */
-  --aom-primary: #fbc531;     /* Asta of Mitologi */
-  --td-primary: #ff6600;      /* Toku Dungeon */
-  --c7-primary: #ff007f;      /* CANAL 7 */
-  --c8-primary: #5856d6;      /* CANAL 8 */
-  --obf-primary: #944613;     /* One By Furnality */
-
-   /* Palette des Station du Réseau */
-  --rdo-primary: #5a189a;      /* Furnality Radio */
 }
 
-/* Suppression stricte des arrondis & Normalisation */
+@layer base {
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+}
+
 * {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
   border-radius: 0 !important;
   font-family: var(--font-main) !important;
 }
@@ -74,56 +66,85 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Navigation Haute */
-.top-nav {
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid var(--color-border-light);
-}
-
-.logo-box {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.nav-link {
-  color: var(--color-text-muted);
-  font-size: 0.8rem;
-  letter-spacing: 0.12em;
+/* Lien d'accessibilité */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0.75rem;
+  z-index: 100;
+  background: var(--furnality-black);
+  color: var(--furnality-white);
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
   font-weight: 700;
-  text-transform: uppercase;
-  transition: color 0.2s ease;
 }
-.nav-link:hover {
-  color: var(--color-accent-black);
+.skip-link:focus {
+  left: 0.75rem;
 }
 
-/* Boutons Éditoriaux */
+/* Navigation Haute Partagée */
+.service-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 100%;
+  padding: 0 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--furnality-black);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.service-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background-color: var(--link-accent, var(--furnality-black));
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 200ms cubic-bezier(0.75, 0, 0.15, 1);
+}
+
+.service-nav-link:hover::after,
+.service-nav-link:focus-visible::after,
+.service-nav-link[aria-current="page"]::after {
+  transform: scaleX(1);
+}
+
+/* Boutons Éditoriaux Partagés */
 .primary-button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.65rem;
   padding: 0.75rem 1.5rem;
-  background-color: var(--color-accent-black);
-  color: #ffffff !important;
+  background-color: var(--furnality-black);
+  color: var(--furnality-white) !important;
   font-size: 0.8rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   font-weight: 700;
-  border: 1px solid var(--color-accent-black);
-  transition: all 0.2s ease;
+  border: 1px solid var(--furnality-black);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
   text-decoration: none;
 }
+
 .primary-button:hover {
-  background-color: #262626;
-  border-color: #262626;
-  transform: translateY(-2px);
+  background-color: var(--furnality-red);
+  border-color: var(--furnality-red);
 }
 
 .secondary-button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.65rem;
   padding: 0.75rem 1.5rem;
   background-color: transparent;
@@ -133,34 +154,29 @@ body {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   font-weight: 700;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease;
   text-decoration: none;
 }
+
 .secondary-button:hover {
-  border-color: var(--color-accent-black);
-  transform: translateY(-2px);
+  border-color: var(--furnality-black);
 }
 
-/* Structural Components */
-.eyebrow {
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-/* Footer Links */
+/* Liens du Pied de Page Sombre */
 .footer-link {
-  color: var(--color-text-muted);
-  font-size: 0.85rem;
-  transition: color 0.2s ease;
+  color: #d4d4d4 !important;
+  font-size: 0.8125rem;
+  font-weight: 500;
   text-decoration: none;
-}
-.footer-link:hover {
-  color: var(--color-accent-black);
-  text-decoration: underline;
+  display: inline-block;
+  padding: 0.2rem 0;
+  transition: color 0.15s ease;
 }
 
-.mobile-menu { display: none; }
-.mobile-menu.open { display: flex; }
+.footer-link:hover,
+.footer-link:focus-visible {
+  color: #ffffff !important;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px;
+}
