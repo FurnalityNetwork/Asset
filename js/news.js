@@ -331,29 +331,57 @@
     const used = new Set();
     const take = n => { const out = []; for (const a of pool) { if (out.length >= n) break; if (!used.has(a.id)) { used.add(a.id); out.push(a); } } return out; };
 
-    /* ===== Bloc du haut — inchangé : 3 + 6 + 3 colonnes ===== */
+    /* ===== Bloc du haut : Une principale (6 col) + 4 brèves avec vignette à droite (6 col) + bandeau 4 colonnes ===== */
     const lead = take(1)[0];
-    const leftCol = take(2);
     const rightCol = take(4);
     const strip = take(4);
     const lr = rubOf(lead);
-    const bulletCandidates = all.filter(x => x.id !== lead.id && String(x.rubrique_id) === String(lead.rubrique_id)).slice(0, 2);
+
+    const frontMeta = (a, isLead = false) => {
+      const ago = timeAgo(a.date_publication);
+      const rt = readingTime(a.contenu);
+      const rtLabel = rt ? (isLead ? `${rt} de lecture` : rt) : '';
+      const parts = [ago, rtLabel].filter(Boolean);
+      return parts.length ? `<div class="n-bbc-meta">${parts.map(p => `<span>${esc(p)}</span>`).join('<span>·</span>')}</div>` : '';
+    };
+
+    const sideCard = a => {
+      const r = rubOf(a);
+      return `
+        <a class="n-side-item ${rubClass(r)}" href="${articleUrl(a)}">
+          <div class="n-side-body">
+            ${kicker(r)}
+            <h3 class="n-title">${esc(a.titre)}</h3>
+            ${frontMeta(a, false)}
+          </div>
+          ${thumb(a, r)}
+        </a>`;
+    };
+
+    const stripCard = a => {
+      const r = rubOf(a);
+      return `
+        <a class="n-card n-card--text ${rubClass(r)}" href="${articleUrl(a)}">
+          ${kicker(r)}
+          <h3 class="n-title">${esc(a.titre)}</h3>
+          ${frontMeta(a, false)}
+        </a>`;
+    };
 
     front.innerHTML = `
-      <div class="n-front-left">${leftCol.map(a => card(a, { chapo: true })).join('')}</div>
       <div class="n-lead ${rubClass(lr)}">
         <a class="n-card ${rubClass(lr)}" href="${articleUrl(lead)}" style="gap:12px">
           ${thumb(lead, lr)}
+          ${kicker(lr)}
           <h2 class="n-title">${esc(lead.titre)}</h2>
           ${isFilled(lead.chapo) ? `<p class="n-chapo">${esc(lead.chapo)}</p>` : ''}
-          ${bbcMeta(lead, lr, true)}
+          ${frontMeta(lead, true)}
         </a>
-        ${bulletCandidates.length ? `<div class="n-lead-bullets">${bulletCandidates.map(b => `<a href="${articleUrl(b)}">${esc(b.titre)}</a>`).join('')}</div>` : ''}
       </div>
-      <div class="n-side">${rightCol.map((a, idx) => card(a, { compact: true, chapo: idx === 0 })).join('')}</div>`;
+      <div class="n-side">${rightCol.map(sideCard).join('')}</div>`;
 
     const stripBox = $('#n-strip');
-    if (stripBox) stripBox.innerHTML = strip.map(a => card(a, { text: true })).join('');
+    if (stripBox) stripBox.innerHTML = strip.map(stripCard).join('');
 
     /* ===== Le reste — façon BBC ===== */
     const more = take(6);
