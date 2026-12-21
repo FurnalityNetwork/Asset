@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ZAPPING BY FURNALITY — Script principal (v20)
+   ZAPPING BY FURNALITY — Script principal (v21)
    - Images 1 & 3 (À la une & Chaînes) : cartes blanches, bandeau couleur en haut,
      logo entier (channel.logo), PAS de badge Bonus/Direct/Hors antenne.
      Si hors antenne : carte grise et non cliquable.
@@ -39,6 +39,115 @@ const CHANNEL_COLOR_FALLBACKS = {
 
 const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
+
+/* ==========================================================================
+   COUCHE DONNÉES (v21) — tables Cloudflare : zap_channels / zap_shows /
+   zap_videos / zap_epg.
+   >>> Si les routes de ton Worker portent d'autres noms, ne modifie QUE ce bloc.
+   Les routes sont essayées dans l'ordre ; la première qui répond est utilisée.
+   ========================================================================== */
+const API_ROUTES = {
+  channels: ["/api/channels", "/api/zap_channels", "/api/diffusions"],
+  shows:    ["/api/shows", "/api/zap_shows"],
+  videos:   ["/api/videos", "/api/zap_videos"],
+  epg:      ["/api/epg", "/api/zap_epg"]
+};
+
+function pickFirst(obj, keys) {
+  if (!obj) return undefined;
+  for (const k of keys) {
+    if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== "") return obj[k];
+  }
+  return undefined;
+}
+
+/* zap_channels : logo_url (grandes cartes) + icns_url (petits emplacements / direct) */
+function normalizeChannel(raw) {
+  const logo = pickFirst(raw, ["logo_url", "logo"]);
+  return {
+    ...raw,
+    nom: pickFirst(raw, ["nom", "name", "title"]) ?? "",
+    logo: logo,
+    logo_url: logo,
+    icns_url: pickFirst(raw, ["icns_url", "icon_url", "icon"]),
+    stream_url: pickFirst(raw, ["stream_url", "live_url", "url"]),
+    status: raw.status ?? "",
+    role: raw.role ?? ""
+  };
+}
+
+/* zap_shows (programmes TV) et zap_videos (vidéos hors série) → même format de carte */
+function normalizeShow(raw, isVideo) {
+  return {
+    ...raw,
+    id: isVideo ? `v${raw.id}` : raw.id,
+    _isVideo: Boolean(isVideo),
+    nom: pickFirst(raw, ["nom", "name", "title"]) ?? "",
+    diffusion_id: pickFirst(raw, ["diffusion_id", "channel_id", "chaine_id"]) ?? "",
+    description: pickFirst(raw, ["description", "synopsis"]),
+    image: pickFirst(raw, ["image", "image_url", "thumbnail_url", "thumbnail"]),
+    video_url: pickFirst(raw, ["video_url", "url"]),
+    podcast_url: pickFirst(raw, ["podcast_url", "audio_url"]),
+    saison: pickFirst(raw, ["saison", "season"]),
+    episode: pickFirst(raw, ["episode", "episode_number"]),
+    episode_name: pickFirst(raw, ["episode_name", "episode_title"]),
+    production: pickFirst(raw, ["production", "studio"]),
+    is_featured: raw.is_featured
+  };
+}
+
+async function fetchTable(workerUrl, routes, required) {
+  for (const route of routes) {
+    try {
+      const res = await fetch(`${workerUrl}${route}`);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const rows = Array.isArray(json) ? json
+        : Array.isArray(json && json.results) ? json.results
+        : Array.isArray(json && json.data) ? json.data : null;
+      if (rows) return rows;
+    } catch (e) { /* route suivante */ }
+  }
+  if (required) throw new Error(`Table indisponible (${routes[0]}).`);
+  return [];
+}
+
+async function loadZappingData(workerUrl, options = {}) {
+  const [channels, shows, videos, epg] = await Promise.all([
+    fetchTable(workerUrl, API_ROUTES.channels, true),
+    fetchTable(workerUrl, API_ROUTES.shows, true),
+    fetchTable(workerUrl, API_ROUTES.videos, false),
+    options.epg ? fetchTable(workerUrl, API_ROUTES.epg, false) : Promise.resolve([])
+  ]);
+  return {
+    rawChannels: channels.map(normalizeChannel),
+    rawShows: [...shows.map(s => normalizeShow(s, false)), ...videos.map(v => normalizeShow(v, true))],
+    epg: epg
+  };
+}
+
+/* zap_epg : programme en cours sur une chaîne (champs tolérants) */
+function toTimestamp(value) {
+  if (value === undefined || value === null || String(value).trim() === "") return NaN;
+  const str = String(value).trim();
+  if (/^\d+$/.test(str)) { const n = Number(str); return n < 1e12 ? n * 1000 : n; }
+  return Date.parse(str.includes("T") ? str : str.replace(" ", "T"));
+}
+
+function getNowPlaying(channelId, epg) {
+  const now = Date.now();
+  return (Array.isArray(epg) ? epg : []).find(e => {
+    const ch = pickFirst(e, ["channel_id", "diffusion_id", "chaine_id"]);
+    if (String(ch ?? "").trim() !== String(channelId).trim()) return false;
+    const start = toTimestamp(pickFirst(e, ["start_time", "start", "starts_at", "debut"]));
+    const end = toTimestamp(pickFirst(e, ["end_time", "end", "ends_at", "fin"]));
+    return !isNaN(start) && !isNaN(end) && start <= now && now < end;
+  }) || null;
+}
+
+function epgTitle(entry) {
+  return entry ? String(pickFirst(entry, ["title", "titre", "nom", "name"]) ?? "").trim() : "";
+}
 
 let allDiffusions = [];
 let allShows = [];
@@ -165,6 +274,7 @@ function findBroadcaster(diffusions, show) {
 }
 
 function seriesKey(show) {
+  if (show && show._isVideo) return `video|${show.id}`;
   return `${String(show.diffusion_id ?? "").trim()}|${String(show.nom || "").trim().toLowerCase()}`;
 }
 
@@ -311,21 +421,21 @@ function createShowCardElement(show, diffusions, onWhiteSurface = false) {
   const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
 
   const card = document.createElement("article");
-  card.className = `bbc-show-card${onWhiteSurface ? " bbc-show-card--on-white" : ""}`;
+  card.className = `zapping-show-card${onWhiteSurface ? " zapping-show-card--on-white" : ""}`;
   card.style.setProperty("--channel-color", colorValue);
 
   const hasImg = isFilled(show.image) && isSafeHttpUrl(show.image);
   card.innerHTML = `
     ${hasImg ? `
-      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
+      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="zapping-show-thumb">
         <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy">
-        <span class="bbc-show-play-tag" aria-hidden="true">
+        <span class="zapping-show-play-tag" aria-hidden="true">
           <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
         </span>
       </a>
     ` : ""}
     <div class="p-5 flex flex-col flex-1 gap-1.5">
-      <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
+      <h3 class="zapping-show-title text-lg sm:text-xl font-bold text-black leading-snug">
         <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
       </h3>
       <p class="text-sm font-normal text-[#262626] leading-snug">${esc(channelAndStudio)}</p>
@@ -342,13 +452,13 @@ function createCompactChannelCard(channel, href, playable = true) {
   const col = getChannelColor(channel.nom, channel.role);
   const logoUrl = getChannelLogo(channel);
 
-  const el = document.createElement(playable ? "a" : "div");
-  if (playable) el.href = href;
-  el.className = `bbc-channel-card bg-white${playable ? "" : " bbc-channel-card--offline"}`;
+  const el = document.createElement("a");
+  el.href = href;
+  el.className = `zapping-channel-card bg-white${playable ? "" : " zapping-channel-card--offline"}`;
   el.style.setProperty("--channel-color", playable ? col : "#a3a3a3");
   el.style.backgroundColor = playable ? "#ffffff" : "#e5e5e5";
   el.style.borderTopColor = playable ? col : "#a3a3a3";
-  el.title = channel.nom;
+  el.title = playable ? channel.nom : `${channel.nom} — non disponible`;
 
   if (logoUrl) {
     const img = document.createElement("img");
@@ -390,14 +500,7 @@ document.addEventListener("DOMContentLoaded", () => {
 async function initZappingApp(page) {
   try {
     const workerUrl = typeof CLOUDFLARE_WORKER_URL !== "undefined" ? CLOUDFLARE_WORKER_URL : DEFAULT_WORKER_URL;
-    const [resDiff, resShows] = await Promise.all([
-      fetch(`${workerUrl}/api/diffusions`),
-      fetch(`${workerUrl}/api/shows`)
-    ]);
-    if (!resDiff.ok || !resShows.ok) throw new Error("Erreur réseau.");
-
-    const rawDiffusions = await resDiff.json();
-    const rawShows = await resShows.json();
+    const { rawChannels: rawDiffusions, rawShows } = await loadZappingData(workerUrl);
 
     allDiffusions = filterVisibleDiffusions(rawDiffusions);
     allShows = filterVisibleShows(rawShows, rawDiffusions);
@@ -483,19 +586,22 @@ function renderHeroFeatured(shows, diffusions) {
     const podcast = isPodcastShow(show, broadcaster);
 
     const slide = document.createElement("article");
-    slide.className = "bbc-hero-slide";
+    slide.className = "zapping-hero-slide";
     slide.style.setProperty("--slide-color", channelColor);
 
     const hasImg = isFilled(show.image) && isSafeHttpUrl(show.image);
-    const logoUrl = getChannelLogo(broadcaster);
+    const iconUrl = getChannelIcon(broadcaster);
 
     slide.innerHTML = `
       <div class="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-6 order-2 lg:order-1">
         <div class="space-y-4">
           <div class="flex flex-wrap items-center gap-2">
-            ${logoUrl ? `
-              <span class="inline-flex items-center bg-white px-2.5 py-1.5 border-t-4" style="border-top-color:${channelColor};">
-                <img src="${esc(logoUrl)}" alt="${esc(channelName)}" class="h-5 w-auto max-w-[140px] object-contain">
+            ${iconUrl ? `
+              <span class="inline-flex items-center gap-2.5">
+                <span class="inline-flex items-center justify-center w-8 h-8 p-1.5 flex-shrink-0" style="background-color:${channelColor};">
+                  <img src="${esc(iconUrl)}" alt="${esc(channelName)}" class="w-full h-full object-contain">
+                </span>
+                <span class="text-xs font-bold uppercase tracking-wider text-neutral-300">${esc(channelName)}</span>
               </span>
             ` : `
               <span class="px-2.5 py-1 text-xs font-bold uppercase tracking-wider" style="background-color:${channelColor}; color:${badgeFg};">
@@ -514,13 +620,13 @@ function renderHeroFeatured(shows, diffusions) {
             <span>${podcast ? "Écouter" : "Regarder"}</span>
           </a>
           ${broadcaster ? `
-            <a href="chaines.html?id=${encodeURIComponent(broadcaster.id)}" class="watch-bbc-btn text-xs py-3.5 px-4">
+            <a href="chaines.html?id=${encodeURIComponent(broadcaster.id)}" class="watch-zapping-btn text-xs py-3.5 px-4">
               <span>Voir la chaîne</span>
             </a>
           ` : ""}
         </div>
       </div>
-      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="lg:col-span-7 bbc-hero-media order-1 lg:order-2 block" aria-label="${esc(show.nom)}">
+      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="lg:col-span-7 zapping-hero-media order-1 lg:order-2 block" aria-label="${esc(show.nom)}">
         ${hasImg
           ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="${index === 0 ? "eager" : "lazy"}">`
           : `<div class="w-full h-full flex items-center justify-center text-neutral-500"><i data-lucide="tv" width="44" height="44"></i></div>`
@@ -687,9 +793,9 @@ function createDirectoryChannelCard(channel, stats) {
   const color = playable ? getChannelColor(channel.nom, channel.role) : "#a3a3a3";
   const logoUrl = getChannelLogo(channel);
 
-  const card = document.createElement(playable ? "a" : "div");
-  if (playable) card.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
-  card.className = `zapping-dir-card group${playable ? "" : " opacity-65 pointer-events-none select-none"}`;
+  const card = document.createElement("a");
+  card.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
+  card.className = `zapping-dir-card group${playable ? "" : " opacity-75"}`;
   card.style.setProperty("--channel-color", color);
   card.style.borderTopColor = color;
   card.style.backgroundColor = playable ? "#ffffff" : "#e5e5e5";
@@ -718,13 +824,13 @@ function createDirectoryChannelCard(channel, stats) {
   const progLabel = stats.seriesCount > 1 ? `${stats.seriesCount} programmes` : (stats.seriesCount === 1 ? "1 programme" : "Aucun replay");
 
   body.innerHTML = `
-    <h3 class="text-lg font-bold text-black leading-snug ${playable ? "group-hover:underline underline-offset-4" : ""}">${esc(channel.nom)}</h3>
+    <h3 class="text-lg font-bold text-black leading-snug group-hover:underline underline-offset-4">${esc(channel.nom)}</h3>
     <p class="text-xs text-[#525252] leading-relaxed line-clamp-2 flex-1">
       ${esc(isFilled(channel.description) ? channel.description : "Accédez à l’antenne et à l’ensemble des programmes de cette chaîne.")}
     </p>
     <div class="pt-3 mt-auto border-t border-[#e2e2e2] flex items-center justify-between text-xs font-bold">
       <span class="text-[#525252]">${esc(progLabel)}</span>
-      ${playable ? `<span class="text-black group-hover:text-[#c8102e] transition-colors">Découvrir →</span>` : ""}
+      <span class="text-black group-hover:text-[#c8102e] transition-colors">Découvrir →</span>
     </div>
   `;
   card.appendChild(body);
@@ -792,7 +898,8 @@ function renderEmbeddedChannelPlayer(channel, color) {
     container.innerHTML = `
       <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex flex-col items-center justify-center gap-3 text-center p-8" style="border-top-color:${color};">
         <i data-lucide="tv" width="36" height="36" class="text-neutral-400"></i>
-        <p class="text-sm font-bold text-white">Aucun flux vidéo actif pour ${esc(channel.nom)}.</p>
+        <p class="text-sm font-bold text-white">Chaîne non disponible</p>
+        <p class="text-xs text-neutral-300 max-w-md">${esc(channel.nom)} n’est pas diffusée en direct pour le moment. Ses programmes restent accessibles ci-dessous.</p>
       </div>
     `;
     return;
@@ -1098,10 +1205,10 @@ function renderChannelRails(diffusions, shows) {
     header.appendChild(right);
 
     const track = document.createElement("div");
-    track.className = "bbc-rail-track pb-2";
+    track.className = "zapping-rail-track pb-2";
     unique.forEach(show => {
       const item = document.createElement("div");
-      item.className = "bbc-rail-item";
+      item.className = "zapping-rail-item";
       item.appendChild(createShowCardElement(show, diffusions, false));
       track.appendChild(item);
     });
