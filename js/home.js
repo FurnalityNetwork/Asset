@@ -180,8 +180,7 @@
 
       const rubs = Array.isArray(rr) ? rr : [];
       const articles = (Array.isArray(ar) ? ar : []).sort((a, b) => {
-        const uneDiff = Number(b.a_la_une || 0) - Number(a.a_la_une || 0);
-        if (uneDiff !== 0) return uneDiff;
+        // Ordre strict : du plus récent au plus ancien (grosse carte = dernière news)
         return String(b.date_publication || '').localeCompare(String(a.date_publication || '')) || Number(b.id) - Number(a.id);
       });
 
