@@ -1,804 +1,1398 @@
-/**
- * FURNALITY ZAPPING — Script frontal unifié
- * - API : https://furnality-api.darkeoftime.workers.dev
- * - Aucun affichage Direct / Hors antenne / Maintenance / Archivé
- * - Masque totalement les radios et les chaînes archivées
- * - Trieur strict : Actives et Bonus uniquement
- * - Logo complet (logo_url) sur fond blanc UNIQUEMENT dans « À la une »
- * - Pastille ronde colorée (icns_url) partout ailleurs (façon YouTube)
- */
-(() => {
-  'use strict';
+/* ==========================================================================
+   ZAPPING BY FURNALITY — Script principal (v19)
+   Règles :
+     - Chaînes ARCHIVE / ARCHIVED et Radios masquées partout
+     - Chaînes BONUS affichées (badge Bonus + page dédiée + catalogue)
+     - Trieur de chaînes : uniquement actives (TRUE) et BONUS
+     - Icône (icns_url) sur fond de couleur partout, sauf logo entier dans « À la une »
+     - Aucune indication « En direct » / « Hors antenne »
+   ========================================================================== */
 
-  const API_BASE = 'https://furnality-api.darkeoftime.workers.dev';
+const CHANNEL_COLOR_VARS = {
+  "CenterofStream": "--cos-primary",
+  "SoundofSkully": "--sos-primary",
+  "Music Video Channel": "--sos-primary",
+  "Direct 9": "--sos-primary",
+  "Furnality News": "--sos-primary",
+  "NEWS": "--sos-primary",
+  "Streaming Game FR": "--sgfr-primary",
+  "Stream Animation Zone": "--saz-primary",
+  "Asta of Mitologi": "--aom-primary",
+  "Toku Dungeon": "--td-primary",
+  "CANAL 7": "--c7-primary",
+  "CANAL 8": "--c8-primary",
+  "One by Furnality": "--obf-primary"
+};
 
-  // Fonds de pastille fidèles à l'apparence YouTube (surpasse accent_color uniquement pour la pastille ronde)
-  const AVATAR_BG_OVERRIDES = {
-    'streaming-game-fr': '#111111',
-    'direct-9': '#1f1f24',
-  };
+const CHANNEL_COLOR_FALLBACKS = {
+  "--cos-primary": "#0055FF",
+  "--sos-primary": "#FF1D25",
+  "--sgfr-primary": "#10D050",
+  "--saz-primary": "#7F00FF",
+  "--aom-primary": "#FBC531",
+  "--td-primary": "#FF6600",
+  "--c7-primary": "#FF007F",
+  "--c8-primary": "#5856D6",
+  "--obf-primary": "#944613"
+};
 
-  // Couleurs de secours si accent_color est vide dans D1
-  const DEFAULT_CHANNEL_COLORS = {
-    centerofstream: '#0055ff',
-    soundofskully: '#ff1d25',
-    'streaming-game-fr': '#10d050',
-    'streaming-game-fr-rediffusion': '#10d050',
-    'stream-animation-zone': '#7f00ff',
-    'asta-of-mitologi': '#fbc531',
-    'toku-dungeon': '#ff6600',
-    'direct-9': '#ff1d25',
-    one: '#944613',
-    'one-by-furnality': '#944613',
-    mvc: '#ff1d25',
-    'music-video-channel': '#ff1d25',
-    'furnality-news': '#c8102e',
-  };
+const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
+const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
-  const state = {
-    channels: [],
-    channelMap: new Map(),
-    shows: [],
-    videos: [],
-    channelFilter: 'all', // 'all' | 'active' | 'bonus'
-  };
+let allDiffusions = [];
+let allShows = [];
+let catalogFilterState = {
+  query: "",
+  channelId: "ALL"
+};
 
-  /* -------------------- Utilitaires -------------------- */
+function getRadioColor() {
+  const fromCss = getComputedStyle(document.documentElement).getPropertyValue("--rdo-indigo").trim();
+  return fromCss || "#5a189a";
+}
 
-  function escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+function isRadioName(name) {
+  if (!name) return false;
+  const lower = String(name).trim().toLowerCase();
+  return (
+    lower.startsWith("furnality radio") ||
+    lower.startsWith("rff") ||
+    lower.startsWith("radio francophone") ||
+    lower.startsWith("rnc") ||
+    lower.startsWith("rhf") ||
+    lower.startsWith("rbf")
+  );
+}
+
+function isRadioChannel(channel) {
+  if (!channel) return false;
+  return String(channel.role || "").trim().toUpperCase() === "RDO" || isRadioName(channel.nom);
+}
+
+function getChannelColor(name, role = "") {
+  if (String(role).trim().toUpperCase() === "RDO" || isRadioName(name)) {
+    return getRadioColor();
   }
+  if (!name) return "#000000";
+  const lower = String(name).trim().toLowerCase();
+  const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
+  if (!key) return "#000000";
+  const varName = CHANNEL_COLOR_VARS[key];
+  const fromCss = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  return fromCss || CHANNEL_COLOR_FALLBACKS[varName] || "#000000";
+}
 
-  function safeUrl(value) {
-    const raw = String(value ?? '').trim();
-    if (!raw) return '';
-    if (raw.startsWith('/') || raw.startsWith('./') || raw.startsWith('../')) {
-      return raw;
+function getReadableTextColor(hexColor) {
+  if (!hexColor || typeof hexColor !== "string") return "#ffffff";
+  const cleaned = hexColor.trim().replace("#", "");
+  let full = cleaned;
+  if (cleaned.length === 3) {
+    full = cleaned.split("").map(c => c + c).join("");
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return "#ffffff";
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  const toLinear = c => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return luminance > 0.45 ? "#000000" : "#ffffff";
+}
+
+function esc(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isFilled(value) {
+  return (
+    value !== null &&
+    value !== undefined &&
+    String(value).trim() !== "" &&
+    String(value).trim().toUpperCase() !== "NULL"
+  );
+}
+
+function isSafeHttpUrl(url) {
+  if (!isFilled(url)) return false;
+  try {
+    const parsed = new URL(String(url).trim(), window.location.href);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch (e) {
+    return false;
+  }
+}
+
+function getChannelIcon(channel) {
+  if (!channel) return "";
+  if (isFilled(channel.icns_url) && isSafeHttpUrl(channel.icns_url)) {
+    return String(channel.icns_url).trim();
+  }
+  if (isFilled(channel.logo) && isSafeHttpUrl(channel.logo)) {
+    return String(channel.logo).trim();
+  }
+  return "";
+}
+
+function normalizeStatus(item) {
+  return String(item && item.status !== undefined ? item.status : "").trim().toUpperCase();
+}
+
+function isArchivedStatus(status) {
+  const s = String(status || "").trim().toUpperCase();
+  return s === "ARCHIVE" || s === "ARCHIVED";
+}
+
+function isArchivedChannel(channel) {
+  return isArchivedStatus(normalizeStatus(channel));
+}
+
+function isBonusChannel(channel) {
+  return normalizeStatus(channel) === "BONUS";
+}
+
+function isLivePlayable(channel) {
+  if (!channel || isArchivedChannel(channel) || isRadioChannel(channel)) return false;
+  const s = normalizeStatus(channel);
+  return (s === "TRUE" || s === "BONUS") && isFilled(channel.stream_url) && isSafeHttpUrl(channel.stream_url);
+}
+
+function filterVisibleDiffusions(diffusions) {
+  return (Array.isArray(diffusions) ? diffusions : []).filter(d => {
+    if (isArchivedChannel(d)) return false;
+    if (isRadioChannel(d)) return false;
+    return true;
+  });
+}
+
+function filterVisibleShows(shows, rawDiffusions) {
+  const hiddenIds = new Set(
+    (Array.isArray(rawDiffusions) ? rawDiffusions : [])
+      .filter(d => isArchivedChannel(d) || isRadioChannel(d))
+      .map(d => String(d.id).trim())
+  );
+  return (Array.isArray(shows) ? shows : []).filter(show => {
+    if (isArchivedStatus(normalizeStatus(show))) return false;
+    const diffId = String(show.diffusion_id ?? "").trim();
+    if (hiddenIds.has(diffId)) return false;
+    return true;
+  });
+}
+
+function findBroadcaster(diffusions, show) {
+  const wanted = String(show.diffusion_id ?? "").trim();
+  return diffusions.find(d => String(d.id).trim() === wanted);
+}
+
+function seriesKey(show) {
+  return `${String(show.diffusion_id ?? "").trim()}|${String(show.nom || "").trim().toLowerCase()}`;
+}
+
+function isPodcastShow(show, broadcaster) {
+  const hasAudio = isFilled(show.podcast_url);
+  const hasVideo = isFilled(show.video_url);
+  if (hasAudio && !hasVideo) return true;
+  if (hasVideo && !hasAudio) return false;
+  return isRadioChannel(broadcaster);
+}
+
+function numOr(value, fallback) {
+  return isFilled(value) && !isNaN(Number(value)) ? Number(value) : fallback;
+}
+
+function compareShowOrder(a, b) {
+  const sa = numOr(a.saison, Infinity);
+  const sb = numOr(b.saison, Infinity);
+  if (sa !== sb) return sa - sb;
+  const ea = numOr(a.episode, Infinity);
+  const eb = numOr(b.episode, Infinity);
+  if (ea !== eb) return ea - eb;
+  return numOr(a.id, Infinity) - numOr(b.id, Infinity);
+}
+
+function buildUniqueSeriesList(shows) {
+  const uniqueMap = new Map();
+  const statsMap = new Map();
+
+  shows.forEach(show => {
+    const key = seriesKey(show);
+    if (!statsMap.has(key)) {
+      statsMap.set(key, { count: 0, seasons: new Set() });
     }
-    try {
-      const parsed = new URL(raw);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
-    } catch {
-      return '';
+    const st = statsMap.get(key);
+    st.count += 1;
+    st.seasons.add(numOr(show.saison, 1));
+
+    const existing = uniqueMap.get(key);
+    if (!existing || compareShowOrder(show, existing) < 0) {
+      uniqueMap.set(key, show);
     }
-  }
+  });
 
-  function getParams() {
-    return new URLSearchParams(window.location.search);
-  }
+  return {
+    list: Array.from(uniqueMap.values()),
+    statsMap
+  };
+}
 
-  function getPageType() {
-    const attr = document.body?.dataset?.zapPage;
-    if (attr) return attr;
-    const p = window.location.pathname.toLowerCase();
-    if (p.includes('direct')) return 'live';
-    if (p.includes('watch')) return 'watch';
-    if (p.includes('catalogue')) return 'catalogue';
-    if (p.includes('chaine')) return getParams().get('channel') ? 'channel' : 'channels';
-    return 'home';
-  }
-
-  function getAccentColor(channel) {
-    const slug = String(channel?.slug || '').toLowerCase();
-    return channel?.accent_color || DEFAULT_CHANNEL_COLORS[slug] || '#18181b';
-  }
-
-  function getAvatarBgColor(channel) {
-    const slug = String(channel?.slug || '').toLowerCase();
-    if (channel?.icon_bg_color) return channel.icon_bg_color;
-    if (AVATAR_BG_OVERRIDES[slug]) return AVATAR_BG_OVERRIDES[slug];
-    return getAccentColor(channel);
-  }
-
-  function isRadioChannel(channel) {
-    const cat = String(channel?.category || '').toLowerCase();
-    const label = String(channel?.canal_label || '').toUpperCase();
-    const slug = String(channel?.slug || '').toLowerCase();
-    const name = String(channel?.name || '').toLowerCase();
-    return (
-      cat === 'radio' ||
-      label === 'RDO' ||
-      slug.includes('radio') ||
-      name.includes('radio')
-    );
-  }
-
-  function isAllowedTvChannel(channel) {
-    if (!channel) return false;
-    const isActive = channel.is_active === undefined || Number(channel.is_active) === 1;
-    const group = String(channel.channel_group || '').trim().toLowerCase();
-    const isAllowedGroup = group === 'active' || group === 'bonus';
-    return isActive && isAllowedGroup && !isRadioChannel(channel);
-  }
-
-  function isAllowedShow(show) {
-    if (!show) return false;
-    const showType = String(show.show_type || '').toLowerCase();
-    if (['radio', 'podcast', 'audio'].includes(showType)) return false;
-    if (!state.channelMap.has(String(show.channel_id))) return false;
-    return show.is_published === undefined || Number(show.is_published) === 1;
-  }
-
-  function isAllowedVideo(video) {
-    if (!video) return false;
-    const kind = String(video.video_kind || '').toLowerCase();
-    if (['radio', 'podcast', 'audio'].includes(kind)) return false;
-    if (!state.channelMap.has(String(video.channel_id))) return false;
-    return video.is_published === undefined || Number(video.is_published) === 1;
-  }
-
-  function normalizeArray(data, keys) {
-    if (Array.isArray(data)) return data;
-    for (const key of keys) {
-      if (Array.isArray(data?.[key])) return data[key];
-    }
+function readHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch (e) {
     return [];
   }
+}
 
-  /* -------------------- Rendu des marques de chaîne -------------------- */
+function refreshIcons() {
+  if (typeof lucide !== "undefined") lucide.createIcons();
+}
 
-  function getInitials(name) {
-    const clean = String(name || 'TV').trim();
-    const words = clean.split(/\s+/).filter(Boolean);
-    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-    return clean.slice(0, 2).toUpperCase();
+function bindImageFallback(imgEl, fallbackText, textColor = "#000000") {
+  if (!imgEl) return;
+  imgEl.addEventListener("error", () => {
+    const span = document.createElement("span");
+    span.className = "text-xs font-bold uppercase tracking-wider text-center leading-snug";
+    span.style.color = textColor;
+    span.textContent = fallbackText || "Chaîne";
+    if (imgEl.parentNode) imgEl.parentNode.replaceChild(span, imgEl);
+  }, { once: true });
+}
+
+function initObcFallback() {
+  const img = document.getElementById("obc-logo-img");
+  const fb = document.getElementById("obc-logo-fallback");
+  if (!img || !fb) return;
+  img.addEventListener("error", () => {
+    img.classList.add("hidden");
+    fb.classList.remove("hidden");
+  }, { once: true });
+}
+
+function normalizeMediaUrl(rawUrl, options = {}) {
+  const autoplay = Boolean(options.autoplay);
+  const url = String(rawUrl || "").trim();
+  if (!isSafeHttpUrl(url)) return null;
+
+  const autoParam = autoplay ? "autoplay=1&" : "";
+
+  if (url.includes("youtube.com/watch?v=")) {
+    const id = url.split("v=")[1].split("&")[0];
+    return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(id)}?${autoParam}rel=0` };
+  }
+  if (url.includes("youtube.com/live/")) {
+    const id = url.split("youtube.com/live/")[1].split(/[?&/]/)[0];
+    return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(id)}?${autoParam}rel=0` };
+  }
+  if (url.includes("youtu.be/")) {
+    const id = url.split("youtu.be/")[1].split(/[?&/]/)[0];
+    return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(id)}?${autoParam}rel=0` };
+  }
+  if (url.includes("youtube.com/embed/")) {
+    return { type: "iframe", src: url };
   }
 
-  /**
-   * Pastille ronde colorée (façon YouTube) utilisant EXCLUSIVEMENT icns_url
-   * (avec repli logo_url si icns_url n'est pas encore renseigné en D1)
-   */
-  function renderChannelAvatar(channel, size = 'md') {
-    const name = escapeHtml(channel?.name || 'Chaîne TV');
-    const bg = escapeHtml(getAvatarBgColor(channel));
-    const iconUrl = safeUrl(channel?.icns_url);
-    const logoFallback = safeUrl(channel?.logo_url);
-    const sizeClass = size === 'sm' ? 'zap-channel-avatar--sm' : size === 'lg' ? 'zap-channel-avatar--lg' : 'zap-channel-avatar--md';
-
-    if (iconUrl) {
-      return `
-        <span class="zap-channel-avatar ${sizeClass}" style="--channel-bg: ${bg};" aria-hidden="true">
-          <img src="${escapeHtml(iconUrl)}" alt="${name}" loading="lazy">
-        </span>
-      `;
-    }
-
-    if (logoFallback) {
-      return `
-        <span class="zap-channel-avatar ${sizeClass} is-fallback-logo" aria-hidden="true">
-          <img src="${escapeHtml(logoFallback)}" alt="${name}" loading="lazy">
-        </span>
-      `;
-    }
-
-    return `
-      <span class="zap-channel-avatar ${sizeClass}" style="--channel-bg: ${bg};" aria-hidden="true">
-        <span class="zap-channel-avatar-fallback">${escapeHtml(getInitials(channel?.name))}</span>
-      </span>
-    `;
+  const twitchMatch = url.match(/twitch\.tv\/([A-Za-z0-9_]+)/);
+  if (twitchMatch && !url.includes("player.twitch.tv")) {
+    const host = window.location.hostname || "furnality.pages.dev";
+    return {
+      type: "iframe",
+      src: `https://player.twitch.tv/?channel=${encodeURIComponent(twitchMatch[1])}&parent=${encodeURIComponent(host)}&autoplay=${autoplay ? "true" : "false"}`
+    };
   }
 
-  /**
-   * Logo complet sur fond blanc — RÉSERVÉ STRICTEMENT aux cartes « À la une »
-   */
-  function renderFeaturedLogo(channel) {
-    const name = escapeHtml(channel?.name || 'Chaîne TV');
-    const accent = escapeHtml(getAccentColor(channel));
-    const logoUrl = safeUrl(channel?.logo_url);
+  if (/\.m3u8(\?.*)?(#.*)?$/i.test(url)) {
+    return { type: "hls", src: url };
+  }
 
-    if (logoUrl) {
-      return `
-        <div class="zap-featured-logo" style="--channel-accent: ${accent};">
-          <img src="${escapeHtml(logoUrl)}" alt="${name}" loading="lazy">
-        </div>
-      `;
+  if (/\.(mp4|webm|ogg)(\?.*)?(#.*)?$/i.test(url)) {
+    return { type: "video", src: url };
+  }
+
+  return { type: "iframe", src: url };
+}
+
+function attachHlsStream(mediaEl, streamUrl, autoPlay = false) {
+  if (mediaEl.canPlayType("application/vnd.apple.mpegurl")) {
+    mediaEl.src = streamUrl;
+    if (autoPlay) mediaEl.play().catch(() => {});
+    return;
+  }
+
+  const startHls = () => {
+    if (window.Hls && window.Hls.isSupported()) {
+      const hls = new window.Hls();
+      hls.loadSource(streamUrl);
+      hls.attachMedia(mediaEl);
+      if (autoPlay) {
+        hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+          mediaEl.play().catch(() => {});
+        });
+      }
+    } else {
+      mediaEl.src = streamUrl;
+    }
+  };
+
+  if (window.Hls) {
+    startHls();
+  } else {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js";
+    script.onload = startHls;
+    document.head.appendChild(script);
+  }
+}
+
+function createShowCardElement(show, diffusions, onWhiteSurface = false) {
+  const broadcaster = findBroadcaster(diffusions, show);
+  const channelName = broadcaster ? String(broadcaster.nom).trim() : "Zapping";
+  const channelRole = broadcaster ? broadcaster.role : "";
+  const colorValue = getChannelColor(channelName, channelRole);
+  const podcast = isPodcastShow(show, broadcaster);
+
+  const studioName = isFilled(show.production) ? String(show.production).trim() : "";
+  const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
+
+  const card = document.createElement("article");
+  card.className = `bbc-show-card${onWhiteSurface ? " bbc-show-card--on-white" : ""}`;
+  card.style.setProperty("--channel-color", colorValue);
+
+  const hasImg = isFilled(show.image) && isSafeHttpUrl(show.image);
+
+  card.innerHTML = `
+    ${hasImg ? `
+      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
+        <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy">
+        <span class="bbc-show-play-tag" aria-hidden="true">
+          <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
+        </span>
+      </a>
+    ` : ""}
+
+    <div class="p-5 flex flex-col flex-1 gap-1.5">
+      <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
+        <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
+      </h3>
+
+      <p class="text-sm font-normal text-[#262626] leading-snug">
+        ${esc(channelAndStudio)}
+      </p>
+
+      <p class="text-xs font-normal text-[#525252] leading-relaxed line-clamp-3 mt-1">
+        ${esc(show.description || "Aucune description disponible.")}
+      </p>
+    </div>
+  `;
+
+  return card;
+}
+
+function createCompactChannelCard(channel, href, badgeText = "", dimmed = false) {
+  const col = getChannelColor(channel.nom, channel.role);
+  const fg = getReadableTextColor(col);
+  const el = document.createElement("a");
+  el.href = href;
+  el.className = `bbc-channel-card${dimmed ? " opacity-75 hover:opacity-100" : ""}`;
+  el.style.setProperty("--channel-color", col);
+  el.style.backgroundColor = col;
+  el.style.color = fg;
+  el.title = channel.nom;
+
+  const iconUrl = getChannelIcon(channel);
+  if (iconUrl) {
+    const img = document.createElement("img");
+    img.src = iconUrl;
+    img.alt = channel.nom;
+    img.loading = "lazy";
+    img.className = "max-h-12 max-w-12 object-contain";
+    bindImageFallback(img, channel.nom, fg);
+    el.appendChild(img);
+  } else {
+    const span = document.createElement("span");
+    span.className = "text-xs font-bold uppercase tracking-wider text-center";
+    span.style.color = fg;
+    span.textContent = channel.nom;
+    el.appendChild(span);
+  }
+
+  if (badgeText === "Bonus") {
+    const badge = document.createElement("span");
+    badge.className = "zapping-badge zapping-badge--bonus";
+    badge.textContent = "Bonus";
+    el.appendChild(badge);
+  }
+
+  return el;
+}
+
+function renderApiErrorBox(containerId, message, dark = false) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  container.innerHTML = `
+    <div class="col-span-full w-full zapping-state-box${dark ? " zapping-state-box--dark" : ""}">
+      <p class="text-sm font-bold">${esc(message)}</p>
+      <p class="text-xs mt-1.5 ${dark ? "text-neutral-400" : "text-[#525252]"}">
+        Vérifiez votre connexion puis rechargez la page.
+      </p>
+    </div>
+  `;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initObcFallback();
+  const page = document.body.dataset.zappingPage || "home";
+  initZappingApp(page);
+});
+
+async function initZappingApp(page) {
+  try {
+    const workerUrl = typeof CLOUDFLARE_WORKER_URL !== "undefined" ? CLOUDFLARE_WORKER_URL : DEFAULT_WORKER_URL;
+
+    const [resDiff, resShows] = await Promise.all([
+      fetch(`${workerUrl}/api/diffusions`),
+      fetch(`${workerUrl}/api/shows`)
+    ]);
+
+    if (!resDiff.ok || !resShows.ok) {
+      throw new Error("Erreur réseau lors de la récupération des données Zapping.");
     }
 
-    return `
-      <div class="zap-featured-logo" style="--channel-accent: ${accent};">
-        <span style="font-weight:800;font-size:0.95rem;">${name}</span>
+    const rawDiffusions = await resDiff.json();
+    const rawShows = await resShows.json();
+
+    allDiffusions = filterVisibleDiffusions(rawDiffusions);
+    allShows = filterVisibleShows(rawShows, rawDiffusions);
+
+    if (page === "home") {
+      renderHeroFeatured(allShows, allDiffusions);
+      renderContinueWatching(allShows, allDiffusions);
+      renderHomeChannels(allDiffusions);
+      renderHomeSelection(allShows, allDiffusions);
+    } else if (page === "channels") {
+      const params = new URLSearchParams(window.location.search);
+      const channelId = params.get("id");
+      if (channelId) {
+        renderChannelDetailPage(channelId, rawDiffusions, allDiffusions, allShows);
+      } else {
+        renderChannelsDirectory(allDiffusions, allShows);
+      }
+    } else if (page === "catalog") {
+      initCatalogPage(allDiffusions, allShows);
+    }
+
+    refreshIcons();
+  } catch (err) {
+    console.error("Erreur d'initialisation Zapping :", err);
+    handleGlobalError(page);
+  }
+}
+
+function handleGlobalError(page) {
+  const msg = "Impossible de joindre les serveurs Zapping pour le moment.";
+  if (page === "home") {
+    renderApiErrorBox("featured-slider", msg, true);
+    renderApiErrorBox("home-tv-grid", msg, false);
+    renderApiErrorBox("home-selection-grid", msg, false);
+  } else if (page === "channels") {
+    renderApiErrorBox("channels-tv-grid", msg, false);
+  } else if (page === "catalog") {
+    renderApiErrorBox("recommendations-grid", msg, false);
+    renderApiErrorBox("channel-rails-container", msg, false);
+    renderApiErrorBox("shows-grid", msg, false);
+  }
+  refreshIcons();
+}
+
+function getRecommendedShows(shows, count = 6) {
+  const { list: unique } = buildUniqueSeriesList(shows);
+  const featured = unique.filter(s => String(s.is_featured || "").trim().toUpperCase() === "TRUE");
+  const pool = [...featured];
+  const usedKeys = new Set(pool.map(s => seriesKey(s)));
+
+  for (const show of unique) {
+    if (pool.length >= count) break;
+    const key = seriesKey(show);
+    if (!usedKeys.has(key)) {
+      usedKeys.add(key);
+      pool.push(show);
+    }
+  }
+  return pool.slice(0, count);
+}
+
+function renderHeroFeatured(shows, diffusions) {
+  const slider = document.getElementById("featured-slider");
+  const controls = document.getElementById("featured-controls");
+  const dotsWrap = document.getElementById("featured-dots");
+  const counterEl = document.getElementById("featured-counter");
+  const secondaryStrip = document.getElementById("featured-secondary-strip");
+  if (!slider) return;
+
+  const { list: uniqueShows } = buildUniqueSeriesList(shows);
+  const featuredList = uniqueShows.filter(s => String(s.is_featured || "").trim().toUpperCase() === "TRUE");
+  const items = featuredList.length > 0 ? featuredList : uniqueShows.slice(0, 5);
+
+  slider.innerHTML = "";
+  if (dotsWrap) dotsWrap.innerHTML = "";
+  if (secondaryStrip) secondaryStrip.innerHTML = "";
+
+  if (items.length === 0) {
+    slider.innerHTML = `
+      <div class="w-full zapping-state-box zapping-state-box--dark">
+        <p class="text-sm font-bold">Aucun programme à la une actuellement.</p>
       </div>
     `;
+    return;
   }
 
-  /* -------------------- Cartes -------------------- */
+  items.forEach((show, index) => {
+    const broadcaster = findBroadcaster(diffusions, show);
+    const channelName = broadcaster ? broadcaster.nom : "Zapping";
+    const channelColor = getChannelColor(channelName, broadcaster ? broadcaster.role : "");
+    const badgeFg = getReadableTextColor(channelColor);
+    const podcast = isPodcastShow(show, broadcaster);
 
-  function renderFeaturedCard(channel) {
-    const href = `chaines.html?channel=${encodeURIComponent(channel.slug)}`;
-    const subtitle = escapeHtml(channel.tagline || channel.category || 'Chaîne TV');
-    return `
-      <a class="zap-featured-card" href="${href}">
-        ${renderFeaturedLogo(channel)}
-        <div class="zap-featured-card-body">
-          <h3 class="zap-featured-card-title">${escapeHtml(channel.name)}</h3>
-          <p class="zap-featured-card-sub">${subtitle}</p>
-        </div>
-      </a>
-    `;
-  }
+    const slide = document.createElement("article");
+    slide.className = "bbc-hero-slide";
+    slide.style.setProperty("--slide-color", channelColor);
 
-  function renderNetworkCard(channel, showCategory = false) {
-    const accent = escapeHtml(getAccentColor(channel));
-    const href = `chaines.html?channel=${encodeURIComponent(channel.slug)}`;
-    return `
-      <a class="zap-network-card" href="${href}" style="--channel-accent: ${accent};">
-        ${renderChannelAvatar(channel, 'md')}
-        <span class="zap-network-card-name">${escapeHtml(channel.name)}</span>
-        ${showCategory ? `<span class="zap-network-card-cat">${escapeHtml(channel.category || 'Télévision')}</span>` : ''}
-      </a>
-    `;
-  }
+    const hasImg = isFilled(show.image) && isSafeHttpUrl(show.image);
+    const hasLogo = broadcaster && isFilled(broadcaster.logo) && isSafeHttpUrl(broadcaster.logo);
 
-  function renderLiveCard(channel) {
-    const accent = escapeHtml(getAccentColor(channel));
-    const href = `chaines.html?channel=${encodeURIComponent(channel.slug)}`;
-    return `
-      <a class="zap-live-card" href="${href}" style="--channel-accent: ${accent};">
-        <div class="zap-live-card-top">
-          ${renderChannelAvatar(channel, 'md')}
-          <div>
-            <h3 class="zap-live-card-title">${escapeHtml(channel.name)}</h3>
-            <p class="zap-live-card-meta">${escapeHtml(channel.category || 'Télévision')}</p>
+    slide.innerHTML = `
+      <div class="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-6 order-2 lg:order-1">
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center gap-2">
+            ${hasLogo ? `
+              <span class="inline-flex items-center bg-white px-2.5 py-1.5">
+                <img src="${esc(broadcaster.logo)}" alt="${esc(channelName)}" class="h-5 w-auto max-w-[140px] object-contain">
+              </span>
+            ` : `
+              <span class="px-2.5 py-1 text-xs font-bold uppercase tracking-wider" style="background-color:${channelColor}; color:${badgeFg};">
+                ${esc(channelName)}
+              </span>
+            `}
+            ${broadcaster && isBonusChannel(broadcaster) ? `
+              <span class="zapping-badge zapping-badge--bonus">Bonus</span>
+            ` : ""}
           </div>
+
+          <h2 class="text-2xl sm:text-3xl lg:text-4xl font-bold text-white leading-tight">
+            ${esc(show.nom)}
+          </h2>
+
+          <p class="text-sm sm:text-base text-neutral-300 leading-relaxed line-clamp-3">
+            ${esc(show.description || "Découvrez ce programme en accès libre et sans publicité sur Zapping.")}
+          </p>
         </div>
-        <span class="zap-btn zap-btn-white">Ouvrir la chaîne</span>
-      </a>
-    `;
-  }
 
-  function renderShowCard(show) {
-    const channel = state.channelMap.get(String(show.channel_id));
-    const accent = escapeHtml(getAccentColor(channel));
-    const thumb = safeUrl(show.backdrop_url || show.poster_url || channel?.banner_url);
-    const desc = escapeHtml(show.synopsis || show.description || '');
-    const href = `watch.html?show=${encodeURIComponent(show.slug)}`;
-
-    return `
-      <a class="zap-media-card" href="${href}" style="--channel-accent: ${accent};">
-        <div class="zap-media-thumb">
-          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(show.title)}" loading="lazy">` : ''}
-          <span class="zap-media-play" aria-hidden="true">▷</span>
+        <div class="flex flex-wrap items-center gap-3 pt-2">
+          <a href="watch.html?id=${encodeURIComponent(show.id)}" class="inline-flex items-center gap-2.5 bg-white text-black hover:bg-[#c8102e] hover:text-white text-xs font-bold uppercase tracking-wider px-5 py-3.5 transition-colors">
+            <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
+            <span>${podcast ? "Écouter" : "Regarder"}</span>
+          </a>
+          ${broadcaster ? `
+            <a href="chaines.html?id=${encodeURIComponent(broadcaster.id)}" class="watch-bbc-btn text-xs py-3.5 px-4">
+              <span>Voir la chaîne</span>
+            </a>
+          ` : ""}
         </div>
-        <div class="zap-media-body">
-          <h3 class="zap-media-title">${escapeHtml(show.title)}</h3>
-          ${channel ? `
-            <div class="zap-media-channel-row">
-              ${renderChannelAvatar(channel, 'sm')}
-              <span>${escapeHtml(channel.name)}</span>
-            </div>
-          ` : ''}
-          ${desc ? `<p class="zap-media-desc">${desc}</p>` : ''}
-        </div>
-      </a>
-    `;
-  }
+      </div>
 
-  function renderVideoCard(video) {
-    const channel = state.channelMap.get(String(video.channel_id));
-    const accent = escapeHtml(getAccentColor(channel));
-    const thumb = safeUrl(video.thumbnail_url || channel?.banner_url);
-    const href = `watch.html?video=${encodeURIComponent(video.slug)}`;
-
-    return `
-      <a class="zap-media-card" href="${href}" style="--channel-accent: ${accent};">
-        <div class="zap-media-thumb">
-          ${thumb ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(video.title)}" loading="lazy">` : ''}
-          <span class="zap-media-play" aria-hidden="true">▷</span>
-        </div>
-        <div class="zap-media-body">
-          <h3 class="zap-media-title">${escapeHtml(video.title)}</h3>
-          ${channel ? `
-            <div class="zap-media-channel-row">
-              ${renderChannelAvatar(channel, 'sm')}
-              <span>${escapeHtml(channel.name)}</span>
-            </div>
-          ` : ''}
-          ${video.description ? `<p class="zap-media-desc">${escapeHtml(video.description)}</p>` : ''}
-        </div>
-      </a>
-    `;
-  }
-
-  /* -------------------- Lecteur intégré -------------------- */
-
-  function extractYouTubeId(rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      if (u.hostname.includes('youtu.be')) {
-        return u.pathname.replace('/', '').trim();
-      }
-      if (u.hostname.includes('youtube.com')) {
-        const v = u.searchParams.get('v');
-        if (v) return v;
-        const match = u.pathname.match(/\/(?:embed|live|shorts)\/([^/?#]+)/);
-        if (match) return match[1];
-      }
-    } catch {
-      return '';
-    }
-    return '';
-  }
-
-  function buildPlayerHtml(url, type, title, channel) {
-    const safe = safeUrl(url);
-    const label = escapeHtml(title || channel?.name || 'Lecteur Furnality Zapping');
-
-    if (!safe) {
-      return `
-        <div class="zap-player-placeholder">
-          ${channel ? renderChannelAvatar(channel, 'lg') : ''}
-          <span>Flux ou vidéo non disponible pour le moment.</span>
-        </div>
-      `;
-    }
-
-    const ytId = extractYouTubeId(safe);
-    if (ytId || type === 'youtube') {
-      const embedUrl = ytId
-        ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?rel=0`
-        : safe;
-      return `<iframe src="${escapeHtml(embedUrl)}" title="${label}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
-    }
-
-    if (type === 'twitch' || safe.includes('twitch.tv')) {
-      let channelName = '';
-      try {
-        const u = new URL(safe);
-        channelName = u.pathname.split('/').filter(Boolean)[0] || '';
-      } catch {
-        channelName = '';
-      }
-      const embed = channelName
-        ? `https://player.twitch.tv/?channel=${encodeURIComponent(channelName)}&parent=${encodeURIComponent(window.location.hostname)}`
-        : safe;
-      return `<iframe src="${escapeHtml(embed)}" title="${label}" allowfullscreen></iframe>`;
-    }
-
-    if (/\.(mp4|webm|ogg)(\?|$)/i.test(safe) || type === 'mp4') {
-      return `<video src="${escapeHtml(safe)}" controls playsinline></video>`;
-    }
-
-    return `<iframe src="${escapeHtml(safe)}" title="${label}" allowfullscreen></iframe>`;
-  }
-
-  /* -------------------- Chargement API -------------------- */
-
-  async function fetchBootstrap() {
-    const res = await fetch(`${API_BASE}/api/zapping/bootstrap`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const data = await res.json();
-
-    const rawChannels = normalizeArray(data, ['channels', 'data']);
-    const allowedChannels = rawChannels
-      .filter(isAllowedTvChannel)
-      .sort((a, b) => (Number(a.display_order ?? 100) - Number(b.display_order ?? 100)) || (Number(a.canal_number ?? 999) - Number(b.canal_number ?? 999)));
-
-    state.channels = allowedChannels;
-    state.channelMap = new Map(allowedChannels.map((ch) => [String(ch.id), ch]));
-
-    state.shows = normalizeArray(data, ['shows']).filter(isAllowedShow);
-    state.videos = normalizeArray(data, ['videos']).filter(isAllowedVideo);
-  }
-
-  /* -------------------- Horloge Nouméa -------------------- */
-
-  function startNoumeaClock() {
-    const el = document.getElementById('fn-clock');
-    if (!el) return;
-    const update = () => {
-      try {
-        const now = new Intl.DateTimeFormat('fr-FR', {
-          timeZone: 'Pacific/Noumea',
-          hour: '2-digit',
-          minute: '2-digit',
-        }).format(new Date());
-        el.textContent = `Nouméa · ${now}`;
-      } catch {
-        el.textContent = '';
-      }
-    };
-    update();
-    window.setInterval(update, 30000);
-  }
-
-  /* -------------------- Recherche globale -------------------- */
-
-  function bindGlobalSearch() {
-    const form = document.getElementById('zap-global-search-form');
-    const input = document.getElementById('zap-global-search');
-    if (!form || !input) return;
-
-    const currentQ = getParams().get('q') || '';
-    if (currentQ && !input.value) input.value = currentQ;
-
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const q = input.value.trim();
-      window.location.href = q
-        ? `catalogue.html?q=${encodeURIComponent(q)}`
-        : 'catalogue.html';
-    });
-  }
-
-  /* -------------------- Renderers de pages -------------------- */
-
-  function renderHomePage() {
-    const featuredContainer = document.getElementById('zap-featured-channels');
-    const showsContainer = document.getElementById('zap-home-shows');
-    const networkContainer = document.getElementById('zap-home-network');
-
-    if (featuredContainer) {
-      const featured = state.channels.filter((ch) => Number(ch.is_featured) === 1);
-      const list = featured.length ? featured : state.channels.slice(0, 6);
-      featuredContainer.innerHTML = list.length
-        ? list.map(renderFeaturedCard).join('')
-        : `<div class="zap-empty">Aucune chaîne à la une pour le moment.</div>`;
-    }
-
-    if (showsContainer) {
-      const items = state.shows.slice(0, 8);
-      showsContainer.innerHTML = items.length
-        ? items.map(renderShowCard).join('')
-        : `<div class="zap-empty">Aucun programme disponible pour le moment.</div>`;
-    }
-
-    if (networkContainer) {
-      networkContainer.innerHTML = state.channels.length
-        ? state.channels.map((ch) => renderNetworkCard(ch, false)).join('')
-        : `<div class="zap-empty">Aucune chaîne TV active.</div>`;
-    }
-  }
-
-  function renderLivePage() {
-    const grid = document.getElementById('zap-live-grid');
-    if (!grid) return;
-
-    grid.innerHTML = state.channels.length
-      ? state.channels.map(renderLiveCard).join('')
-      : `<div class="zap-empty zap-empty--dark">Aucune chaîne TV disponible.</div>`;
-  }
-
-  function renderChannelsDirectory() {
-    const grid = document.getElementById('zap-channels-grid');
-    const filterButtons = document.querySelectorAll('[data-channel-filter]');
-    if (!grid) return;
-
-    const applyFilter = () => {
-      const filtered = state.channels.filter((ch) => {
-        if (state.channelFilter === 'all') return true;
-        return String(ch.channel_group || '').toLowerCase() === state.channelFilter;
-      });
-      grid.innerHTML = filtered.length
-        ? filtered.map((ch) => renderNetworkCard(ch, true)).join('')
-        : `<div class="zap-empty">Aucune chaîne dans cette sélection.</div>`;
-    };
-
-    filterButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const value = btn.dataset.channelFilter;
-        if (!['all', 'active', 'bonus'].includes(value)) return;
-        state.channelFilter = value;
-        filterButtons.forEach((b) => b.classList.toggle('is-active', b === btn));
-        applyFilter();
-      });
-    });
-
-    applyFilter();
-  }
-
-  function renderSingleChannelPage(slug) {
-    const channel = state.channels.find((ch) => ch.slug === slug);
-    const root = document.getElementById('zap-channel-root');
-    if (!root) return;
-
-    if (!channel) {
-      root.innerHTML = `
-        <section class="zap-section">
-          <div class="zap-container">
-            <div class="zap-empty">Cette chaîne est introuvable ou n'est plus affichée sur Zapping.</div>
-            <p style="text-align:center;margin-top:16px;">
-              <a class="zap-btn zap-btn-dark" href="chaines.html">Voir toutes les chaînes</a>
-            </p>
-          </div>
-        </section>
-      `;
-      return;
-    }
-
-    document.title = `${channel.name} — Furnality Zapping`;
-    const accent = escapeHtml(getAccentColor(channel));
-    const channelShows = state.shows.filter((s) => String(s.channel_id) === String(channel.id));
-    const otherChannels = state.channels.filter((ch) => ch.id !== channel.id);
-    const countLabel = `${channelShows.length} ${channelShows.length > 1 ? 'PROGRAMMES' : 'PROGRAMME'}`;
-
-    root.innerHTML = `
-      <section class="zap-hero-dark" style="--channel-accent: ${accent};">
-        <div class="zap-container">
-          <div class="zap-hero-topbar">
-            <a class="zap-back-link" href="chaines.html">← Toutes les chaînes</a>
-          </div>
-          <div class="zap-channel-hero-grid">
-            <div>
-              <div class="zap-accent-bar"></div>
-              ${renderChannelAvatar(channel, 'lg')}
-              <h1 class="zap-channel-hero-title">${escapeHtml(channel.name)}</h1>
-              <p class="zap-channel-hero-desc">${escapeHtml(channel.description || channel.tagline || `Retrouvez l'ensemble des programmes de ${channel.name} sur Zapping.`)}</p>
-              <div class="zap-channel-hero-meta">${countLabel}</div>
-              <div class="zap-hero-actions">
-                <a class="zap-btn zap-btn-white" href="watch.html?channel=${encodeURIComponent(channel.slug)}">Ouvrir le lecteur</a>
-                <a class="zap-btn zap-btn-ghost-dark" href="#zap-channel-programs">Voir les programmes</a>
-              </div>
-            </div>
-            <div class="zap-player-frame" id="zap-channel-player">
-              ${buildPlayerHtml(channel.stream_url, channel.stream_type, channel.name, channel)}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="zap-section" id="zap-channel-programs">
-        <div class="zap-container">
-          <div class="zap-section-head">
-            <div>
-              <div class="zap-kicker">À la demande</div>
-              <h2 class="zap-section-title">Programmes sur ${escapeHtml(channel.name)} &rsaquo;</h2>
-            </div>
-            <div class="zap-search-form">
-              <span class="zap-search-icon" aria-hidden="true">⌕</span>
-              <input id="zap-channel-search" type="search" placeholder="Rechercher sur cette chaîne...">
-            </div>
-          </div>
-          <div class="zap-media-grid" id="zap-channel-shows-grid"></div>
-        </div>
-      </section>
-
-      <section class="zap-section zap-section--bordered">
-        <div class="zap-container">
-          <div class="zap-section-head">
-            <h2 class="zap-section-title">Autres chaînes du réseau</h2>
-            <a class="zap-section-link" href="chaines.html">Tout le bouquet →</a>
-          </div>
-          <div class="zap-network-grid">
-            ${otherChannels.map((ch) => renderNetworkCard(ch, false)).join('')}
-          </div>
-        </div>
-      </section>
-    `;
-
-    const showsGrid = document.getElementById('zap-channel-shows-grid');
-    const searchInput = document.getElementById('zap-channel-search');
-
-    const renderFilteredShows = (query = '') => {
-      const q = query.trim().toLowerCase();
-      const filtered = channelShows.filter((show) => {
-        if (!q) return true;
-        return (
-          String(show.title || '').toLowerCase().includes(q) ||
-          String(show.synopsis || '').toLowerCase().includes(q) ||
-          String(show.description || '').toLowerCase().includes(q)
-        );
-      });
-      showsGrid.innerHTML = filtered.length
-        ? filtered.map(renderShowCard).join('')
-        : `<div class="zap-empty">Aucun programme trouvé pour cette recherche.</div>`;
-    };
-
-    renderFilteredShows();
-    searchInput?.addEventListener('input', (e) => renderFilteredShows(e.target.value));
-  }
-
-  function renderCataloguePage() {
-    const grid = document.getElementById('zap-catalogue-grid');
-    const select = document.getElementById('zap-catalogue-channel');
-    const input = document.getElementById('zap-catalogue-search');
-    if (!grid) return;
-
-    const params = getParams();
-    if (select) {
-      select.innerHTML = `<option value="">Toutes les chaînes TV</option>` +
-        state.channels
-          .map((ch) => `<option value="${escapeHtml(ch.slug)}">${escapeHtml(ch.name)}</option>`)
-          .join('');
-      select.value = params.get('channel') || '';
-    }
-    if (input) {
-      input.value = params.get('q') || '';
-    }
-
-    const applyFilters = () => {
-      const selectedSlug = select ? select.value : '';
-      const q = (input ? input.value : '').trim().toLowerCase();
-      const selectedChannel = selectedSlug
-        ? state.channels.find((ch) => ch.slug === selectedSlug)
-        : null;
-
-      const filteredShows = state.shows.filter((show) => {
-        if (selectedChannel && String(show.channel_id) !== String(selectedChannel.id)) {
-          return false;
+      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="lg:col-span-7 bbc-hero-media order-1 lg:order-2 block" aria-label="${esc(show.nom)}">
+        ${hasImg
+          ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="${index === 0 ? "eager" : "lazy"}">`
+          : `<div class="w-full h-full flex items-center justify-center text-neutral-500"><i data-lucide="tv" width="44" height="44"></i></div>`
         }
-        if (!q) return true;
-        return (
-          String(show.title || '').toLowerCase().includes(q) ||
-          String(show.synopsis || '').toLowerCase().includes(q) ||
-          String(show.description || '').toLowerCase().includes(q)
-        );
-      });
-
-      const filteredVideos = state.videos.filter((vid) => {
-        if (selectedChannel && String(vid.channel_id) !== String(selectedChannel.id)) {
-          return false;
-        }
-        if (!q) return true;
-        return (
-          String(vid.title || '').toLowerCase().includes(q) ||
-          String(vid.description || '').toLowerCase().includes(q)
-        );
-      });
-
-      const blocks = [
-        ...filteredShows.map(renderShowCard),
-        ...filteredVideos.map(renderVideoCard),
-      ];
-
-      grid.innerHTML = blocks.length
-        ? blocks.join('')
-        : `<div class="zap-empty">Aucun contenu trouvé dans le catalogue TV.</div>`;
-    };
-
-    select?.addEventListener('change', applyFilters);
-    input?.addEventListener('input', applyFilters);
-    applyFilters();
-  }
-
-  function renderWatchPage() {
-    const root = document.getElementById('zap-watch-root');
-    if (!root) return;
-
-    const params = getParams();
-    const videoSlug = params.get('video');
-    const showSlug = params.get('show');
-    const channelSlug = params.get('channel');
-
-    let channel = null;
-    let title = '';
-    let desc = '';
-    let mediaUrl = '';
-    let mediaType = '';
-    let relatedVideos = [];
-
-    if (videoSlug) {
-      const video = state.videos.find((v) => v.slug === videoSlug);
-      if (video) {
-        channel = state.channelMap.get(String(video.channel_id)) || null;
-        title = video.title;
-        desc = video.description || '';
-        mediaUrl = video.video_url || '';
-        mediaType = video.video_type || '';
-        relatedVideos = state.videos.filter((v) => v.id !== video.id && v.channel_id === video.channel_id).slice(0, 8);
-      }
-    } else if (showSlug) {
-      const show = state.shows.find((s) => s.slug === showSlug);
-      if (show) {
-        channel = state.channelMap.get(String(show.channel_id)) || null;
-        title = show.title;
-        desc = show.description || show.synopsis || '';
-        relatedVideos = state.videos.filter((v) => String(v.show_id) === String(show.id));
-        const firstVideo = relatedVideos[0];
-        mediaUrl = firstVideo?.video_url || show.trailer_url || show.external_url || '';
-        mediaType = firstVideo?.video_type || '';
-      }
-    } else if (channelSlug) {
-      channel = state.channels.find((c) => c.slug === channelSlug) || null;
-      if (channel) {
-        title = channel.name;
-        desc = channel.description || channel.tagline || '';
-        mediaUrl = channel.stream_url || '';
-        mediaType = channel.stream_type || '';
-        relatedVideos = state.videos.filter((v) => String(v.channel_id) === String(channel.id)).slice(0, 8);
-      }
-    }
-
-    if (!channel && !title) {
-      root.innerHTML = `
-        <section class="zap-section">
-          <div class="zap-container">
-            <div class="zap-empty">Contenu introuvable ou indisponible sur Zapping.</div>
-          </div>
-        </section>
-      `;
-      return;
-    }
-
-    const accent = escapeHtml(getAccentColor(channel));
-    document.title = `${title} — Furnality Zapping`;
-
-    root.innerHTML = `
-      <section class="zap-hero-dark" style="--channel-accent: ${accent};">
-        <div class="zap-container">
-          <div class="zap-hero-topbar">
-            <a class="zap-back-link" href="${channel ? `chaines.html?channel=${encodeURIComponent(channel.slug)}` : 'catalogue.html'}">← Retour</a>
-          </div>
-          <div class="zap-player-frame">
-            ${buildPlayerHtml(mediaUrl, mediaType, title, channel)}
-          </div>
-          <div class="zap-watch-meta">
-            ${channel ? renderChannelAvatar(channel, 'md') : ''}
-            <div>
-              <h1 class="zap-channel-hero-title" style="margin:0;font-size:1.85rem;">${escapeHtml(title)}</h1>
-              ${channel ? `<div style="font-size:0.85rem;color:rgba(255,255,255,0.7);margin-top:4px;">${escapeHtml(channel.name)}</div>` : ''}
-            </div>
-          </div>
-          ${desc ? `<p class="zap-channel-hero-desc" style="margin-top:16px;max-width:780px;">${escapeHtml(desc)}</p>` : ''}
-        </div>
-      </section>
-
-      ${relatedVideos.length ? `
-        <section class="zap-section">
-          <div class="zap-container">
-            <div class="zap-section-head">
-              <h2 class="zap-section-title">À voir aussi</h2>
-            </div>
-            <div class="zap-media-grid">
-              ${relatedVideos.map(renderVideoCard).join('')}
-            </div>
-          </div>
-        </section>
-      ` : ''}
+      </a>
     `;
+
+    slider.appendChild(slide);
+
+    if (dotsWrap && items.length > 1) {
+      const dot = document.createElement("button");
+      dot.type = "button";
+      dot.setAttribute("aria-label", `Afficher le programme ${index + 1}`);
+      dot.className = `h-1.5 transition-all ${index === 0 ? "w-8 bg-white" : "w-4 bg-[#525252] hover:bg-neutral-300"}`;
+      dot.addEventListener("click", () => goToSlide(index));
+      dotsWrap.appendChild(dot);
+    }
+  });
+
+  if (secondaryStrip && uniqueShows.length > 1) {
+    const heroKey0 = seriesKey(items[0]);
+    const pickPool = [
+      ...items.slice(1),
+      ...uniqueShows.filter(s => seriesKey(s) !== heroKey0 && !items.slice(1).some(it => seriesKey(it) === seriesKey(s)))
+    ].slice(0, 3);
+
+    if (pickPool.length > 0) {
+      pickPool.forEach(item => {
+        const b = findBroadcaster(diffusions, item);
+        const col = getChannelColor(b ? b.nom : "", b ? b.role : "");
+        const card = document.createElement("a");
+        card.href = `watch.html?id=${encodeURIComponent(item.id)}`;
+        card.className = "flex items-center gap-3.5 bg-[#141414] hover:bg-[#1f1f1f] border-l-4 p-3 transition-colors group";
+        card.style.borderLeftColor = col;
+
+        const thumbHtml = isFilled(item.image) && isSafeHttpUrl(item.image)
+          ? `<img src="${esc(item.image)}" alt="" loading="lazy" class="w-24 aspect-video object-cover flex-shrink-0 bg-black">`
+          : `<div class="w-24 aspect-video flex-shrink-0 bg-black flex items-center justify-center text-neutral-500"><i data-lucide="play" width="14" height="14"></i></div>`;
+
+        card.innerHTML = `
+          ${thumbHtml}
+          <div class="min-w-0">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-neutral-400 truncate">${esc(b ? b.nom : "Zapping")}</p>
+            <p class="text-sm font-bold text-white leading-snug line-clamp-2 group-hover:underline underline-offset-4 mt-0.5">${esc(item.nom)}</p>
+          </div>
+        `;
+        secondaryStrip.appendChild(card);
+      });
+      secondaryStrip.classList.remove("hidden");
+      secondaryStrip.classList.add("grid");
+    }
   }
 
-  /* -------------------- Initialisation -------------------- */
+  let currentIndex = 0;
 
-  async function init() {
-    startNoumeaClock();
-    bindGlobalSearch();
-
-    const pageType = getPageType();
-
-    try {
-      await fetchBootstrap();
-    } catch (err) {
-      const target =
-        document.getElementById('zap-channel-root') ||
-        document.getElementById('zap-watch-root') ||
-        document.getElementById('zap-channels-grid') ||
-        document.getElementById('zap-featured-channels') ||
-        document.getElementById('zap-live-grid') ||
-        document.getElementById('zap-catalogue-grid');
-
-      if (target) {
-        target.innerHTML = `<div class="zap-empty">Impossible de charger les données Zapping (${escapeHtml(err.message)}).</div>`;
-      }
-      return;
-    }
-
-    if (pageType === 'home') {
-      renderHomePage();
-    } else if (pageType === 'live') {
-      renderLivePage();
-    } else if (pageType === 'channels') {
-      renderChannelsDirectory();
-    } else if (pageType === 'channel') {
-      renderSingleChannelPage(getParams().get('channel') || '');
-    } else if (pageType === 'catalogue') {
-      renderCataloguePage();
-    } else if (pageType === 'watch') {
-      renderWatchPage();
+  function updateIndicators(idx) {
+    currentIndex = idx;
+    if (counterEl) counterEl.textContent = `${idx + 1} / ${items.length}`;
+    if (dotsWrap) {
+      Array.from(dotsWrap.children).forEach((btn, i) => {
+        btn.className = `h-1.5 transition-all ${i === idx ? "w-8 bg-white" : "w-4 bg-[#525252] hover:bg-neutral-300"}`;
+      });
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+  function goToSlide(idx) {
+    const target = ((idx % items.length) + items.length) % items.length;
+    const width = slider.clientWidth + 24;
+    slider.scrollTo({ left: target * width, behavior: "smooth" });
+    updateIndicators(target);
+  }
+
+  if (controls && items.length > 1) {
+    controls.classList.remove("hidden");
+    controls.classList.add("flex");
+    const prevBtn = document.getElementById("slider-prev");
+    const nextBtn = document.getElementById("slider-next");
+    if (prevBtn) prevBtn.addEventListener("click", () => goToSlide(currentIndex - 1));
+    if (nextBtn) nextBtn.addEventListener("click", () => goToSlide(currentIndex + 1));
+
+    let scrollTimer;
+    slider.addEventListener("scroll", () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        const slideWidth = slider.clientWidth + 24;
+        if (slideWidth <= 0) return;
+        const idx = Math.round(slider.scrollLeft / slideWidth);
+        updateIndicators(Math.max(0, Math.min(items.length - 1, idx)));
+      }, 60);
+    }, { passive: true });
+  }
+}
+
+function renderContinueWatching(shows, diffusions) {
+  const section = document.getElementById("continue-watching");
+  const grid = document.getElementById("continue-grid");
+  const clearBtn = document.getElementById("clear-history-btn");
+  const subnavLink = document.getElementById("subnav-continue");
+  if (!section || !grid) return;
+
+  const historyIds = readHistory();
+  if (!historyIds.length) return;
+
+  const matched = historyIds
+    .map(id => shows.find(s => String(s.id) === String(id)))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  if (!matched.length) return;
+
+  grid.innerHTML = "";
+  matched.forEach(show => grid.appendChild(createShowCardElement(show, diffusions, true)));
+
+  section.classList.remove("hidden");
+  if (subnavLink) subnavLink.classList.remove("hidden");
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      try {
+        localStorage.removeItem(HISTORY_STORAGE_KEY);
+      } catch (e) {}
+      section.classList.add("hidden");
+      if (subnavLink) subnavLink.classList.add("hidden");
+    });
+  }
+}
+
+function renderHomeChannels(diffusions) {
+  const tvGrid = document.getElementById("home-tv-grid");
+  const radioGrid = document.getElementById("home-radio-grid");
+  const bonusWrap = document.getElementById("home-bonus-wrap");
+  const bonusGrid = document.getElementById("home-bonus-grid");
+  if (!tvGrid) return;
+
+  tvGrid.innerHTML = "";
+  if (radioGrid) radioGrid.innerHTML = "";
+  if (bonusGrid) bonusGrid.innerHTML = "";
+
+  const tvChannels = [];
+  const bonusChannels = [];
+
+  diffusions.forEach(ch => {
+    if (isBonusChannel(ch)) {
+      bonusChannels.push(ch);
+    } else {
+      tvChannels.push(ch);
+    }
+  });
+
+  if (tvChannels.length === 0) {
+    tvGrid.innerHTML = `<p class="col-span-full text-sm text-[#525252]">Aucune chaîne TV disponible.</p>`;
   } else {
-    init();
+    tvChannels.forEach(ch => {
+      const live = isLivePlayable(ch);
+      const href = live ? `watch.html?live=${encodeURIComponent(ch.id)}` : `chaines.html?id=${encodeURIComponent(ch.id)}`;
+      tvGrid.appendChild(createCompactChannelCard(ch, href, "", false));
+    });
   }
-})();
+
+  if (bonusWrap && bonusGrid && bonusChannels.length > 0) {
+    bonusChannels.forEach(ch => {
+      const live = isLivePlayable(ch);
+      const href = live ? `watch.html?live=${encodeURIComponent(ch.id)}` : `chaines.html?id=${encodeURIComponent(ch.id)}`;
+      bonusGrid.appendChild(createCompactChannelCard(ch, href, "Bonus", false));
+    });
+    bonusWrap.classList.remove("hidden");
+  }
+}
+
+function renderHomeSelection(shows, diffusions) {
+  const grid = document.getElementById("home-selection-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+
+  const picks = getRecommendedShows(shows, 6);
+  if (picks.length === 0) {
+    grid.innerHTML = `<p class="col-span-full text-sm text-[#525252]">Aucun programme disponible pour le moment.</p>`;
+    return;
+  }
+  picks.forEach(show => grid.appendChild(createShowCardElement(show, diffusions, true)));
+}
+
+function countChannelStats(channelId, shows) {
+  const channelShows = shows.filter(s => String(s.diffusion_id ?? "").trim() === String(channelId).trim());
+  const { list } = buildUniqueSeriesList(channelShows);
+  return {
+    rawShows: channelShows,
+    uniqueSeries: list,
+    seriesCount: list.length,
+    episodeCount: channelShows.length
+  };
+}
+
+function createDirectoryChannelCard(channel, stats) {
+  const color = getChannelColor(channel.nom, channel.role);
+  const fg = getReadableTextColor(color);
+  const bonus = isBonusChannel(channel);
+  const iconUrl = getChannelIcon(channel);
+
+  const card = document.createElement("a");
+  card.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
+  card.className = "zapping-dir-card group";
+  card.style.setProperty("--channel-color", color);
+
+  const logoWrap = document.createElement("div");
+  logoWrap.className = "zapping-dir-logo";
+  logoWrap.style.backgroundColor = color;
+  if (iconUrl) {
+    const img = document.createElement("img");
+    img.src = iconUrl;
+    img.alt = channel.nom;
+    img.loading = "lazy";
+    img.className = "max-h-12 max-w-12 object-contain";
+    bindImageFallback(img, channel.nom, fg);
+    logoWrap.appendChild(img);
+  } else {
+    const span = document.createElement("span");
+    span.className = "text-sm font-bold uppercase tracking-wider";
+    span.style.color = fg;
+    span.textContent = channel.nom;
+    logoWrap.appendChild(span);
+  }
+  card.appendChild(logoWrap);
+
+  const body = document.createElement("div");
+  body.className = "p-5 flex flex-col flex-1 gap-3";
+
+  const badgesHtml = bonus
+    ? `<span class="zapping-badge zapping-badge--bonus">Bonus</span>`
+    : "";
+
+  const progLabel = stats.seriesCount > 1
+    ? `${stats.seriesCount} programmes`
+    : (stats.seriesCount === 1 ? "1 programme" : "Aucun replay");
+
+  body.innerHTML = `
+    ${badgesHtml ? `<div class="flex flex-wrap items-center gap-1.5">${badgesHtml}</div>` : ""}
+    <h3 class="text-lg font-bold text-black leading-snug group-hover:underline underline-offset-4">
+      ${esc(channel.nom)}
+    </h3>
+    <p class="text-xs text-[#525252] leading-relaxed line-clamp-2 flex-1">
+      ${esc(isFilled(channel.description) ? channel.description : "Accédez à l’antenne et à l’ensemble des programmes de cette chaîne.")}
+    </p>
+    <div class="pt-3 mt-auto border-t border-[#e2e2e2] flex items-center justify-between text-xs font-bold">
+      <span class="text-[#525252]">${esc(progLabel)}</span>
+      <span class="text-black group-hover:text-[#c8102e] transition-colors">Découvrir →</span>
+    </div>
+  `;
+
+  card.appendChild(body);
+  return card;
+}
+
+function renderChannelsDirectory(diffusions, shows) {
+  const listView = document.getElementById("channels-list-view");
+  const detailView = document.getElementById("channel-detail-view");
+  const errorView = document.getElementById("channel-error-view");
+  if (listView) listView.classList.remove("hidden");
+  if (detailView) detailView.classList.add("hidden");
+  if (errorView) errorView.classList.add("hidden");
+
+  const tvGrid = document.getElementById("channels-tv-grid");
+  const bonusSection = document.getElementById("channels-bonus-section");
+  const bonusGrid = document.getElementById("channels-bonus-grid");
+  const tvCount = document.getElementById("channels-tv-count");
+  const bonusCount = document.getElementById("channels-bonus-count");
+  const totalBadge = document.getElementById("channels-total-badge");
+
+  if (!tvGrid) return;
+
+  tvGrid.innerHTML = "";
+  if (bonusGrid) bonusGrid.innerHTML = "";
+
+  const tvChannels = [];
+  const bonusChannels = [];
+
+  diffusions.forEach(ch => {
+    if (isBonusChannel(ch)) {
+      bonusChannels.push(ch);
+    } else {
+      tvChannels.push(ch);
+    }
+  });
+
+  if (totalBadge) {
+    totalBadge.textContent = `${diffusions.length} chaîne(s) active(s) · TV & Bonus`;
+  }
+  if (tvCount) tvCount.textContent = `${tvChannels.length} chaîne(s)`;
+  if (bonusCount) bonusCount.textContent = `${bonusChannels.length} chaîne(s) bonus`;
+
+  if (tvChannels.length === 0) {
+    tvGrid.innerHTML = `<p class="col-span-full text-sm text-[#525252]">Aucune chaîne TV disponible.</p>`;
+  } else {
+    tvChannels.forEach(ch => tvGrid.appendChild(createDirectoryChannelCard(ch, countChannelStats(ch.id, shows))));
+  }
+
+  if (bonusSection && bonusGrid && bonusChannels.length > 0) {
+    bonusChannels.forEach(ch => bonusGrid.appendChild(createDirectoryChannelCard(ch, countChannelStats(ch.id, shows))));
+    bonusSection.classList.remove("hidden");
+  }
+}
+
+function renderChannelDetailError(title, msg) {
+  const listView = document.getElementById("channels-list-view");
+  const detailView = document.getElementById("channel-detail-view");
+  const errorView = document.getElementById("channel-error-view");
+  const titleEl = document.getElementById("channel-error-title");
+  const msgEl = document.getElementById("channel-error-msg");
+
+  if (listView) listView.classList.add("hidden");
+  if (detailView) detailView.classList.add("hidden");
+  if (errorView) errorView.classList.remove("hidden");
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = msg;
+  document.title = `${title} — Zapping | Furnality`;
+}
+
+function renderEmbeddedChannelPlayer(channel, color) {
+  const container = document.getElementById("channel-detail-player");
+  if (!container) return;
+
+  const live = isLivePlayable(channel);
+  const bonus = isBonusChannel(channel);
+
+  if (!live) {
+    container.innerHTML = `
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex flex-col items-center justify-center gap-3 text-center p-8" style="border-top-color:${color};">
+        <i data-lucide="${bonus ? "sparkles" : "tv"}" width="36" height="36" class="text-neutral-400"></i>
+        <p class="text-sm font-bold text-white">
+          ${bonus
+            ? "Chaîne bonus — programmes disponibles à la demande ci-dessous."
+            : `Aucun flux vidéo actif pour ${esc(channel.nom)} pour le moment.`}
+        </p>
+        <p class="text-xs text-neutral-400 max-w-md">
+          Retrouvez l’ensemble des émissions et replays de ${esc(channel.nom)} dans la section juste en dessous.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  const parsed = normalizeMediaUrl(channel.stream_url, { autoplay: false });
+  if (!parsed) {
+    container.innerHTML = `
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex items-center justify-center text-sm text-neutral-300 p-8">
+        Le flux n’est pas disponible pour le moment.
+      </div>
+    `;
+    return;
+  }
+
+  if (parsed.type === "hls" || parsed.type === "video") {
+    container.innerHTML = `
+      <div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
+        <video id="detail-live-video" controls playsinline class="w-full aspect-video bg-black"></video>
+      </div>
+    `;
+    const videoEl = document.getElementById("detail-live-video");
+    if (videoEl) {
+      if (parsed.type === "hls") {
+        attachHlsStream(videoEl, parsed.src, false);
+      } else {
+        videoEl.src = parsed.src;
+      }
+    }
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
+      <iframe src="${esc(parsed.src)}" title="${esc(channel.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+    </div>
+  `;
+}
+
+function renderChannelDetailPage(channelId, rawDiffusions, visibleDiffusions, shows) {
+  const rawMatch = (Array.isArray(rawDiffusions) ? rawDiffusions : []).find(
+    d => String(d.id).trim() === String(channelId).trim()
+  );
+
+  if (!rawMatch) {
+    renderChannelDetailError(
+      "Chaîne introuvable",
+      "La chaîne demandée n’existe pas ou l’adresse est incorrecte."
+    );
+    return;
+  }
+
+  if (isArchivedChannel(rawMatch) || isRadioChannel(rawMatch)) {
+    renderChannelDetailError(
+      "Chaîne indisponible",
+      "Cette chaîne n’est plus affichée sur Zapping."
+    );
+    return;
+  }
+
+  const listView = document.getElementById("channels-list-view");
+  const detailView = document.getElementById("channel-detail-view");
+  const errorView = document.getElementById("channel-error-view");
+  if (listView) listView.classList.add("hidden");
+  if (errorView) errorView.classList.add("hidden");
+  if (detailView) detailView.classList.remove("hidden");
+
+  const color = getChannelColor(rawMatch.nom, rawMatch.role);
+  const live = isLivePlayable(rawMatch);
+  const bonus = isBonusChannel(rawMatch);
+  const stats = countChannelStats(rawMatch.id, shows);
+
+  document.title = `${rawMatch.nom} — Chaînes | Zapping | Furnality`;
+
+  const accentBar = document.getElementById("detail-accent-bar");
+  if (accentBar) accentBar.style.backgroundColor = color;
+
+  const badgesEl = document.getElementById("detail-badges");
+  if (badgesEl) {
+    badgesEl.innerHTML = [
+      bonus ? `<span class="zapping-badge zapping-badge--bonus">Bonus</span>` : "",
+      `<span class="zapping-badge" style="background-color:${color}; color:${getReadableTextColor(color)};">Télévision</span>`
+    ].filter(Boolean).join("");
+  }
+
+  const logoWrap = document.getElementById("detail-logo-wrap");
+  const logoImg = document.getElementById("detail-logo");
+  const iconUrl = getChannelIcon(rawMatch);
+  if (iconUrl && logoWrap && logoImg) {
+    logoWrap.style.backgroundColor = color;
+    logoImg.src = iconUrl;
+    logoImg.alt = rawMatch.nom;
+    logoWrap.classList.remove("hidden");
+  }
+
+  const nameEl = document.getElementById("detail-name");
+  if (nameEl) nameEl.textContent = rawMatch.nom;
+
+  const descEl = document.getElementById("detail-description");
+  if (descEl) {
+    descEl.textContent = isFilled(rawMatch.description)
+      ? rawMatch.description
+      : `Retrouvez les programmes de ${rawMatch.nom} sur Zapping.`;
+  }
+
+  const statsEl = document.getElementById("detail-stats");
+  if (statsEl) {
+    const pText = stats.seriesCount > 1 ? `${stats.seriesCount} programmes` : `${stats.seriesCount} programme`;
+    const eText = stats.episodeCount > 1 ? `${stats.episodeCount} épisodes` : `${stats.episodeCount} épisode`;
+    statsEl.textContent = stats.episodeCount > stats.seriesCount ? `${pText} · ${eText}` : pText;
+  }
+
+  const liveCta = document.getElementById("detail-live-cta");
+  if (liveCta && live) {
+    liveCta.href = `watch.html?live=${encodeURIComponent(rawMatch.id)}`;
+    liveCta.classList.remove("hidden");
+    liveCta.classList.add("inline-flex");
+  }
+
+  renderEmbeddedChannelPlayer(rawMatch, color);
+
+  const headingSpan = document.querySelector("#detail-programs-heading span span");
+  if (headingSpan) headingSpan.textContent = `Programmes sur ${rawMatch.nom}`;
+
+  const grid = document.getElementById("detail-programs-grid");
+  const searchInput = document.getElementById("detail-search");
+
+  function drawChannelPrograms(rawQuery) {
+    if (!grid) return;
+    grid.innerHTML = "";
+    const q = String(rawQuery || "").trim().toLowerCase();
+    const filtered = stats.uniqueSeries.filter(show => {
+      if (!q) return true;
+      const hay = `${show.nom || ""} ${show.description || ""} ${show.production || ""} ${show.episode_name || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (filtered.length === 0) {
+      grid.innerHTML = `
+        <div class="col-span-full zapping-state-box">
+          <p class="text-sm font-bold text-black">
+            ${q ? "Aucun programme ne correspond à votre recherche sur cette chaîne." : "Aucun programme disponible à la demande sur cette chaîne pour le moment."}
+          </p>
+        </div>
+      `;
+      return;
+    }
+
+    filtered.forEach(show => grid.appendChild(createShowCardElement(show, visibleDiffusions, true)));
+    refreshIcons();
+  }
+
+  drawChannelPrograms("");
+
+  if (searchInput) {
+    searchInput.addEventListener("input", e => {
+      drawChannelPrograms(e.target.value);
+    });
+  }
+
+  const othersGrid = document.getElementById("detail-other-channels");
+  if (othersGrid) {
+    othersGrid.innerHTML = "";
+    const others = visibleDiffusions.filter(d => String(d.id).trim() !== String(rawMatch.id).trim());
+    others.forEach(ch => {
+      const chBonus = isBonusChannel(ch);
+      othersGrid.appendChild(
+        createCompactChannelCard(ch, `chaines.html?id=${encodeURIComponent(ch.id)}`, chBonus ? "Bonus" : "", false)
+      );
+    });
+  }
+}
+
+function initCatalogPage(diffusions, shows) {
+  const { list: uniqueShows } = buildUniqueSeriesList(shows);
+
+  const heroStats = document.getElementById("catalog-hero-stats");
+  if (heroStats) {
+    heroStats.textContent = `${uniqueShows.length} programme(s) · ${diffusions.length} chaîne(s) actives`;
+  }
+
+  const filterSelect = document.getElementById("shows-channel-filter");
+  if (filterSelect) {
+    diffusions
+      .filter(diff => {
+        const s = normalizeStatus(diff);
+        return s === "TRUE" || s === "BONUS";
+      })
+      .forEach(diff => {
+        const option = document.createElement("option");
+        option.value = String(diff.id);
+        option.textContent = isBonusChannel(diff) ? `${diff.nom} (Bonus)` : diff.nom;
+        filterSelect.appendChild(option);
+      });
+  }
+
+  renderCatalogRecommendations(shows, diffusions);
+  renderChannelRails(diffusions, shows);
+
+  const params = new URLSearchParams(window.location.search);
+  const initialQ = params.get("q") || "";
+  const initialChannel = params.get("channel");
+
+  catalogFilterState.query = initialQ;
+  if (initialChannel && diffusions.some(d => String(d.id) === String(initialChannel))) {
+    catalogFilterState.channelId = String(initialChannel);
+  }
+
+  const showsSearch = document.getElementById("shows-search");
+  const subnavSearch = document.getElementById("subnav-search");
+  const subnavForm = document.getElementById("subnav-search-form");
+  const resetBtn = document.getElementById("catalog-reset-btn");
+
+  if (showsSearch) showsSearch.value = catalogFilterState.query;
+  if (subnavSearch) subnavSearch.value = catalogFilterState.query;
+  if (filterSelect) filterSelect.value = catalogFilterState.channelId;
+
+  function applyAndRenderCatalog() {
+    const rawQ = catalogFilterState.query;
+    const q = rawQ.trim().toLowerCase();
+    const chId = catalogFilterState.channelId;
+    const isFiltering = q !== "" || chId !== "ALL";
+
+    const filtered = uniqueShows.filter(show => {
+      if (chId !== "ALL" && String(show.diffusion_id).trim() !== String(chId).trim()) {
+        return false;
+      }
+      if (!q) return true;
+      const b = findBroadcaster(diffusions, show);
+      const haystack = `${show.nom || ""} ${show.description || ""} ${show.production || ""} ${show.episode_name || ""} ${b ? b.nom : ""}`.toLowerCase();
+      return haystack.includes(q);
+    });
+
+    const resultsSection = document.getElementById("catalog-results-section");
+    const resultsGrid = document.getElementById("catalog-results-grid");
+    const resultsCount = document.getElementById("catalog-results-count");
+    const resultsHeading = document.getElementById("catalog-results-heading");
+    const recoSection = document.getElementById("catalog-recommendations-section");
+    const railsSection = document.getElementById("chaines-rails");
+    const allGrid = document.getElementById("shows-grid");
+    const countLabel = document.getElementById("shows-count-label");
+
+    if (isFiltering) {
+      if (resultsSection) resultsSection.classList.remove("hidden");
+      if (recoSection) recoSection.classList.add("hidden");
+      if (railsSection) railsSection.classList.add("hidden");
+
+      if (resultsHeading) {
+        if (chId !== "ALL") {
+          const chObj = diffusions.find(d => String(d.id) === String(chId));
+          resultsHeading.textContent = q
+            ? `Résultats pour « ${rawQ.trim()} » sur ${chObj ? chObj.nom : "la chaîne"}`
+            : `Programmes sur ${chObj ? chObj.nom : "la chaîne"}`;
+        } else {
+          resultsHeading.textContent = `Résultats pour « ${rawQ.trim()} »`;
+        }
+      }
+      if (resultsCount) {
+        resultsCount.textContent = `${filtered.length} programme${filtered.length > 1 ? "s" : ""}`;
+      }
+      if (resultsGrid) {
+        resultsGrid.innerHTML = "";
+        if (filtered.length === 0) {
+          resultsGrid.innerHTML = `
+            <div class="col-span-full zapping-state-box">
+              <p class="text-sm font-bold text-black">Aucun programme ne correspond à votre recherche.</p>
+            </div>
+          `;
+        } else {
+          filtered.forEach(s => resultsGrid.appendChild(createShowCardElement(s, diffusions, true)));
+        }
+      }
+    } else {
+      if (resultsSection) resultsSection.classList.add("hidden");
+      if (recoSection) recoSection.classList.remove("hidden");
+      if (railsSection) railsSection.classList.remove("hidden");
+    }
+
+    if (countLabel) {
+      countLabel.textContent = `${filtered.length} programme${filtered.length > 1 ? "s" : ""}`;
+    }
+
+    if (allGrid) {
+      allGrid.innerHTML = "";
+      if (filtered.length === 0) {
+        allGrid.innerHTML = `
+          <div class="col-span-full zapping-state-box">
+            <p class="text-sm font-bold text-black">Aucun programme trouvé pour ces critères.</p>
+          </div>
+        `;
+      } else {
+        filtered.forEach(show => allGrid.appendChild(createShowCardElement(show, diffusions, true)));
+      }
+    }
+
+    refreshIcons();
+  }
+
+  if (showsSearch) {
+    showsSearch.addEventListener("input", e => {
+      catalogFilterState.query = e.target.value;
+      if (subnavSearch && subnavSearch.value !== e.target.value) subnavSearch.value = e.target.value;
+      applyAndRenderCatalog();
+    });
+  }
+
+  if (subnavSearch) {
+    subnavSearch.addEventListener("input", e => {
+      catalogFilterState.query = e.target.value;
+      if (showsSearch && showsSearch.value !== e.target.value) showsSearch.value = e.target.value;
+      applyAndRenderCatalog();
+    });
+  }
+
+  if (subnavForm) {
+    subnavForm.addEventListener("submit", e => {
+      e.preventDefault();
+      if (subnavSearch) catalogFilterState.query = subnavSearch.value;
+      if (showsSearch) showsSearch.value = catalogFilterState.query;
+      applyAndRenderCatalog();
+    });
+  }
+
+  if (filterSelect) {
+    filterSelect.addEventListener("change", e => {
+      catalogFilterState.channelId = e.target.value;
+      applyAndRenderCatalog();
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      catalogFilterState.query = "";
+      catalogFilterState.channelId = "ALL";
+      if (showsSearch) showsSearch.value = "";
+      if (subnavSearch) subnavSearch.value = "";
+      if (filterSelect) filterSelect.value = "ALL";
+      applyAndRenderCatalog();
+    });
+  }
+
+  applyAndRenderCatalog();
+}
+
+function renderCatalogRecommendations(shows, diffusions) {
+  const grid = document.getElementById("recommendations-grid");
+  if (!grid) return;
+  grid.innerHTML = "";
+
+  const picks = getRecommendedShows(shows, 6);
+  if (picks.length === 0) {
+    grid.innerHTML = `<p class="col-span-full text-sm text-[#525252]">Aucune recommandation disponible pour le moment.</p>`;
+    return;
+  }
+  picks.forEach(show => grid.appendChild(createShowCardElement(show, diffusions, true)));
+}
+
+function renderChannelRails(diffusions, shows) {
+  const container = document.getElementById("channel-rails-container");
+  if (!container) return;
+  container.innerHTML = "";
+
+  let renderedCount = 0;
+
+  diffusions.forEach(diff => {
+    const channelShows = shows.filter(s => String(s.diffusion_id ?? "").trim() === String(diff.id).trim());
+    const { list: unique } = buildUniqueSeriesList(channelShows);
+    if (unique.length === 0) return;
+
+    renderedCount += 1;
+    const col = getChannelColor(diff.nom, diff.role);
+    const bonus = isBonusChannel(diff);
+    const iconUrl = getChannelIcon(diff);
+
+    const block = document.createElement("div");
+    block.className = "space-y-4";
+
+    const header = document.createElement("div");
+    header.className = "flex items-center justify-between gap-4 pb-3 border-b border-[#e2e2e2]";
+
+    const left = document.createElement("div");
+    left.className = "flex flex-wrap items-center gap-3 min-w-0";
+
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "w-8 h-8 p-1.5 flex items-center justify-center flex-shrink-0";
+    iconWrap.style.backgroundColor = col;
+    if (iconUrl) {
+      const iconImg = document.createElement("img");
+      iconImg.src = iconUrl;
+      iconImg.alt = diff.nom;
+      iconImg.loading = "lazy";
+      iconImg.className = "w-full h-full object-contain";
+      bindImageFallback(iconImg, diff.nom, getReadableTextColor(col));
+      iconWrap.appendChild(iconImg);
+    } else {
+      iconWrap.textContent = (diff.nom || "?").charAt(0).toUpperCase();
+      iconWrap.className += " text-xs font-bold";
+      iconWrap.style.color = getReadableTextColor(col);
+    }
+    left.appendChild(iconWrap);
+
+    const titleEl = document.createElement("h3");
+    titleEl.className = "text-lg sm:text-xl font-bold text-black truncate";
+    titleEl.textContent = diff.nom;
+    left.appendChild(titleEl);
+
+    if (bonus) {
+      const bBonus = document.createElement("span");
+      bBonus.className = "zapping-badge zapping-badge--bonus";
+      bBonus.textContent = "Bonus";
+      left.appendChild(bBonus);
+    }
+
+    const right = document.createElement("div");
+    right.className = "flex items-center gap-2 flex-shrink-0";
+    right.innerHTML = `
+      <a href="chaines.html?id=${encodeURIComponent(diff.id)}" class="text-xs font-bold uppercase tracking-wider text-black hover:text-[#c8102e] hover:underline underline-offset-4 mr-2 whitespace-nowrap">
+        Voir la chaîne →
+      </a>
+      <button type="button" data-rail-prev class="hidden sm:inline-flex h-8 w-8 items-center justify-center bg-white border border-[#d8d8d8] hover:border-black transition-colors" aria-label="Faire défiler vers la gauche">
+        <i data-lucide="chevron-left" width="15" height="15"></i>
+      </button>
+      <button type="button" data-rail-next class="hidden sm:inline-flex h-8 w-8 items-center justify-center bg-white border border-[#d8d8d8] hover:border-black transition-colors" aria-label="Faire défiler vers la droite">
+        <i data-lucide="chevron-right" width="15" height="15"></i>
+      </button>
+    `;
+
+    header.appendChild(left);
+    header.appendChild(right);
+
+    const track = document.createElement("div");
+    track.className = "bbc-rail-track pb-2";
+    track.setAttribute("data-rail-track", "true");
+
+    unique.forEach(show => {
+      const item = document.createElement("div");
+      item.className = "bbc-rail-item";
+      item.appendChild(createShowCardElement(show, diffusions, false));
+      track.appendChild(item);
+    });
+
+    block.appendChild(header);
+    block.appendChild(track);
+    container.appendChild(block);
+
+    const prevBtn = block.querySelector("[data-rail-prev]");
+    const nextBtn = block.querySelector("[data-rail-next]");
+    if (prevBtn) prevBtn.addEventListener("click", () => track.scrollBy({ left: -340, behavior: "smooth" }));
+    if (nextBtn) nextBtn.addEventListener("click", () => track.scrollBy({ left: 340, behavior: "smooth" }));
+  });
+
+  if (renderedCount === 0) {
+    container.innerHTML = `<p class="text-sm text-[#525252]">Aucune chaîne ne dispose encore de programmes à la demande.</p>`;
+  }
+}
