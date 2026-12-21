@@ -1,6 +1,6 @@
 /**
  * FURNALITY PORTAL — HOME CLIENT-SIDE ARCHITECTURE (index.html uniquement)
- * Récupère les variables couleurs depuis les CSS du dépôt Asset & affiche la Une D1
+ * Synchronise les variables couleurs depuis Asset & affiche la Une D1 (furnality-db)
  */
 
 (function () {
@@ -28,22 +28,37 @@
       const varRegex = /(--[a-zA-Z0-9-_]+)\s*:\s*([^;]+);/g;
       let match;
       while ((match = varRegex.exec(rootBlock[1])) !== null) {
-        rootVars[match[1].trim()] = match[2].trim();
-        document.documentElement.style.setProperty(match[1].trim(), match[2].trim());
+        const key = match[1].trim();
+        const val = match[2].trim();
+        rootVars[key] = val;
+        document.documentElement.style.setProperty(key, val);
       }
     });
 
     return rootVars;
   }
 
-  async function loadHomeNews(rootVars) {
-    const grid = document.getElementById('bbc-style-news-grid');
-    if (!grid) return;
-
+  /**
+   * Récupère les 5 derniers articles via l'endpoint unifié (rubrique déjà jointe côté Worker).
+   * Ordre strict : du plus récent au plus ancien (grosse carte = dernière news).
+   */
+  async function fetchLatestNews() {
     const apiBase = typeof CLOUDFLARE_WORKER_URL !== 'undefined'
       ? CLOUDFLARE_WORKER_URL
       : 'https://furnality-api.darkeoftime.workers.dev';
 
+    try {
+      const res = await fetch(`${apiBase}/api/news/articles?limit=5`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
+    } catch (err) {
+      console.error('Home News API error:', err);
+      return [];
+    }
+  }
+
+  function renderHomeNews(grid, rawArticles, rootVars) {
     const RUBRIQUE_VAR_MAP = {
       rouge: rootVars['--n-red'] || '#ff1d25',
       rose: rootVars['--c7-primary'] || '#ff007f',
@@ -68,6 +83,13 @@
       v !== undefined &&
       String(v).trim() !== '' &&
       String(v).trim().toUpperCase() !== 'NULL';
+
+    const formatDateFr = (rawDate) => {
+      if (!rawDate) return '';
+      const d = new Date(String(rawDate).replace(' ', 'T'));
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+    };
 
     const FALLBACK_CARDS = [
       {
@@ -101,12 +123,47 @@
         titre: 'Radio Francophone de Furnality : 20 antennes à travers la francophonie',
         chapo: 'Musique, culture et décrochages locaux réunis sur l’espace audio du réseau.',
         rubrique: 'Furnality Radio',
-        couleur: rootVars['--rdo-primary'] || '#004dff',
+        couleur: rootVars['--rdo-indigo'] || '#5a189a',
         date: 'Flux audio 24/7',
         url: 'https://furnality.pages.dev/Radio',
         image: ''
       }
     ];
+
+    const resolveRubriqueColor = (rawColor) => {
+      const normalizedColor = String(rawColor || '').trim().toLowerCase();
+      if (/^#[0-9a-f]{3,8}$/i.test(normalizedColor)) return normalizedColor;
+      return RUBRIQUE_VAR_MAP[normalizedColor] || rootVars['--n-red'] || '#ff1d25';
+    };
+
+    const sortedArticles = [...rawArticles].sort((a, b) =>
+      String(b.date_publication || '').localeCompare(String(a.date_publication || '')) ||
+      Number(b.id) - Number(a.id)
+    );
+
+    const normalized = sortedArticles.slice(0, 5).map(a => {
+      const rawImg = isFilled(a.image) ? String(a.image).trim() : '';
+      const imgSrc = rawImg
+        ? (/^(https?:\/\/|\/|\.\/)/i.test(rawImg)
+            ? rawImg
+            : NEWS_ASSETS_BASE + (rawImg.includes('%') ? rawImg : encodeURI(rawImg)))
+        : '';
+
+      return {
+        titre: a.titre,
+        chapo: a.chapo || '',
+        rubrique: isFilled(a.rubrique_nom) ? a.rubrique_nom : 'Furnality News',
+        couleur: resolveRubriqueColor(a.rubrique_couleur),
+        date: formatDateFr(a.date_publication),
+        url: `https://furnality.pages.dev/news/article.html?id=${encodeURIComponent(a.id)}`,
+        image: imgSrc
+      };
+    });
+
+    let fallbackIdx = 0;
+    while (normalized.length < 5 && fallbackIdx < FALLBACK_CARDS.length) {
+      normalized.push(FALLBACK_CARDS[fallbackIdx++]);
+    }
 
     const buildCardHTML = (item, slotIndex) => {
       const areaClass = `area-p${slotIndex + 1}`;
@@ -114,7 +171,7 @@
       const col = esc(item.couleur);
 
       const mediaBlock = item.image
-        ? `<img src="${esc(item.image)}" alt="" loading="${isLead ? 'eager' : 'lazy'}" class="card-zoom w-full h-full object-cover transition-transform duration-300" onerror="this.parentNode.innerHTML='<div class=\\'w-full h-full flex items-center justify-center p-4 text-center text-xs font-bold tracking-widest uppercase text-white\\' style=\\'background:#000000; border-bottom: 4px solid ${col};\\'>${esc(item.rubrique)}</div>'">`
+        ? `<img src="${esc(item.image)}" alt="" loading="${isLead ? 'eager' : 'lazy'}" data-fallback-label="${esc(item.rubrique)}" data-fallback-color="${col}" class="card-zoom w-full h-full object-cover transition-transform duration-300">`
         : `<div class="w-full h-full flex flex-col items-start justify-end p-5 text-white" style="background: #000000; border-bottom: 4px solid ${col};">
              <span class="text-[11px] font-bold uppercase tracking-widest px-2 py-0.5 mb-2 text-white" style="background: ${col};">${esc(item.rubrique)}</span>
              <span class="text-sm font-bold text-white/90">Furnality</span>
@@ -170,55 +227,33 @@
       `;
     };
 
-    let normalized = [];
-
-    try {
-      const [rr, ar] = await Promise.all([
-        fetch(`${apiBase}/api/news/rubriques`).then(r => r.json()),
-        fetch(`${apiBase}/api/news/articles`).then(r => r.json())
-      ]);
-
-      const rubs = Array.isArray(rr) ? rr : [];
-      const articles = (Array.isArray(ar) ? ar : []).sort((a, b) => {
-        // Ordre strict : du plus récent au plus ancien (grosse carte = dernière news)
-        return String(b.date_publication || '').localeCompare(String(a.date_publication || '')) || Number(b.id) - Number(a.id);
-      });
-
-      normalized = articles.slice(0, 5).map(a => {
-        const r = rubs.find(x => String(x.id) === String(a.rubrique_id));
-        const col = RUBRIQUE_VAR_MAP[String(r?.couleur || '').toLowerCase()] || rootVars['--n-red'] || '#ff1d25';
-        const rawImg = isFilled(a.image) ? String(a.image).trim() : '';
-        const imgSrc = rawImg
-          ? (/^(https?:\/\/|\/|\.\/)/i.test(rawImg) ? rawImg : NEWS_ASSETS_BASE + (rawImg.includes('%') ? rawImg : encodeURI(rawImg)))
-          : '';
-        const dt = a.date_publication
-          ? new Date(String(a.date_publication).replace(' ', 'T')).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
-          : '';
-
-        return {
-          titre: a.titre,
-          chapo: a.chapo || '',
-          rubrique: r ? r.nom : 'Furnality News',
-          couleur: col,
-          date: dt,
-          url: `https://furnality.pages.dev/news/article.html?id=${encodeURIComponent(a.id)}`,
-          image: imgSrc
-        };
-      });
-    } catch (err) {
-      console.error('Home News API error:', err);
-    }
-
-    let fallbackIdx = 0;
-    while (normalized.length < 5 && fallbackIdx < FALLBACK_CARDS.length) {
-      normalized.push(FALLBACK_CARDS[fallbackIdx++]);
-    }
-
     grid.innerHTML = normalized.slice(0, 5).map((item, idx) => buildCardHTML(item, idx)).join('');
+
+    // Fallback image propre sans attribut onerror inline (gère les apostrophes sans casser le JS)
+    grid.querySelectorAll('img[data-fallback-label]').forEach(img => {
+      img.addEventListener('error', () => {
+        const box = document.createElement('div');
+        box.className = 'w-full h-full flex items-center justify-center p-4 text-center text-xs font-bold tracking-widest uppercase text-white';
+        box.style.background = '#000000';
+        box.style.borderBottom = `4px solid ${img.dataset.fallbackColor || '#ff1d25'}`;
+        box.textContent = img.dataset.fallbackLabel || 'Furnality News';
+        if (img.parentNode) {
+          img.parentNode.replaceChild(box, img);
+        }
+      }, { once: true });
+    });
   }
 
   document.addEventListener('DOMContentLoaded', async () => {
-    const rootVars = await syncColorsFromAssetRepo();
-    await loadHomeNews(rootVars);
+    const grid = document.getElementById('bbc-style-news-grid');
+    if (!grid) return;
+
+    // Parallélise le chargement des variables CSS et des articles (suppression du waterfall)
+    const [rootVars, articles] = await Promise.all([
+      syncColorsFromAssetRepo(),
+      fetchLatestNews()
+    ]);
+
+    renderHomeNews(grid, articles, rootVars);
   });
 })();
