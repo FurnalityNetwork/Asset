@@ -1,5 +1,5 @@
 /**
- * Furnality News — site d'information (v10)
+ * Furnality News — site d'information (v11)
  * Données : Cloudflare Worker + D1 (/api/news/rubriques, /api/news/articles)
  * Images : https://raw.githack.com/FurnalityNetwork/Asset/main/Assets/NEWS/
  * Nouveautés : panneau « Toutes les rubriques », outils de lecture
@@ -85,23 +85,55 @@
       return { ok: true, data: Array.isArray(j) ? j : [] };
     } catch (e) { console.error('News API', path, e); return { ok: false, data: [] }; }
   }
+  async function loadOne(path) {
+    try {
+      const r = await fetch(API + path);
+      if (r.status === 404 || r.status === 400) return { ok: false, status: r.status, data: null };
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      return { ok: !!(j && typeof j === 'object' && !Array.isArray(j)), status: r.status, data: j };
+    } catch (e) { console.error('News API', path, e); return { ok: false, status: 0, data: null }; }
+  }
   const byDate = (a, b) => String(b.date_publication || '').localeCompare(String(a.date_publication || '')) || Number(b.id) - Number(a.id);
 
   let RUBS = [];
   let ARTS = [];
-  const rubOf = a => RUBS.find(r => String(r.id) === String(a.rubrique_id)) || null;
+  const rubOf = a => {
+    const found = RUBS.find(r => String(r.id) === String(a.rubrique_id));
+    if (found) return found;
+    if (a && isFilled(a.rubrique_nom)) {
+      return {
+        id: a.rubrique_id,
+        nom: a.rubrique_nom,
+        slug: a.rubrique_slug || String(a.rubrique_id || ''),
+        couleur: a.rubrique_couleur || 'rouge'
+      };
+    }
+    return null;
+  };
   const rubClass = r => { const c = norm(r && r.couleur); return 'rub-' + (COLORS.includes(c) ? c : 'rouge'); };
   const articleUrl = a => `article.html?id=${encodeURIComponent(a.id)}`;
   const rubUrl = r => `rubrique.html?r=${encodeURIComponent(r.slug || r.id)}`;
   const countOf = r => ARTS.filter(a => String(a.rubrique_id) === String(r.id)).length;
 
   /* ---------- Gabarits ---------- */
+  document.addEventListener('error', e => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.nThumbFallback) return;
+    const parent = img.parentNode;
+    if (!parent) return;
+    parent.classList.add('n-thumb--empty');
+    const sp = document.createElement('span');
+    sp.textContent = img.dataset.nThumbFallback;
+    img.replaceWith(sp);
+  }, true);
+
   function thumb(a, r) {
     const src = resolveImage(a.image);
     const label = esc(r ? r.nom : 'Furnality News');
     return `<div class="n-thumb ${!src ? 'n-thumb--empty' : ''}">${!src
       ? `<span>${label}</span>`
-      : `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('n-thumb--empty');this.outerHTML='<span>${label}</span>'">`}</div>`;
+      : `<img src="${esc(src)}" alt="" loading="lazy" data-n-thumb-fallback="${label}">`}</div>`;
   }
   const kicker = r => r ? `<span class="n-kicker">${esc(r.nom)}</span>` : '';
 
@@ -271,7 +303,7 @@
 
   /* ---------- Accueil ---------- */
   async function pageHome() {
-    const [rr, ar] = await Promise.all([load('/api/news/rubriques'), load('/api/news/articles')]);
+    const [rr, ar] = await Promise.all([load('/api/news/rubriques'), load('/api/news/articles?limit=100')]);
     RUBS = rr.data.slice().sort((a, b) => (Number(a.ordre) || 0) - (Number(b.ordre) || 0));
     const all = ar.ok ? ar.data.slice().sort(byDate) : [];
     ARTS = all;
@@ -381,7 +413,10 @@
       <div class="n-side">${rightCol.map(sideCard).join('')}</div>`;
 
     const stripBox = $('#n-strip');
-    if (stripBox) stripBox.innerHTML = strip.map(stripCard).join('');
+    if (stripBox) {
+      stripBox.hidden = !strip.length;
+      stripBox.innerHTML = strip.map(stripCard).join('');
+    }
 
     /* ===== Le reste — façon BBC ===== */
     const more = take(6);
@@ -415,14 +450,18 @@
 
   /* ---------- Rubrique ---------- */
   async function pageRubrique() {
-    const [rr, ar] = await Promise.all([load('/api/news/rubriques'), load('/api/news/articles')]);
+    const slug = (new URLSearchParams(location.search).get('r') || '').trim();
+    const [rr, arAll, arRub] = await Promise.all([
+      load('/api/news/rubriques'),
+      load('/api/news/articles?limit=100'),
+      slug ? load(`/api/news/articles?rubrique=${encodeURIComponent(slug)}&limit=100`) : Promise.resolve({ ok: true, data: [] })
+    ]);
     RUBS = rr.data.slice().sort((a, b) => (Number(a.ordre) || 0) - (Number(b.ordre) || 0));
-    ARTS = ar.data;
-    const slug = new URLSearchParams(location.search).get('r') || '';
-    const r = RUBS.find(x => String(x.slug || x.id) === slug);
-    renderBand(slug);
+    ARTS = arAll.data;
+    const r = RUBS.find(x => String(x.slug || x.id) === slug) || RUBS.find(x => String(x.id) === slug);
+    renderBand(r ? String(r.slug || r.id) : slug);
     const head = $('#n-rub-head'), box = $('#n-rub-list');
-    if (!rr.ok || !ar.ok) { box.innerHTML = unavailable(); return; }
+    if (!rr.ok || (!arAll.ok && !arRub.ok)) { box.innerHTML = unavailable(); return; }
     if (!r) {
       box.innerHTML = emptyBox('Rubrique introuvable.', { eyebrow: 'Erreur 404', desc: 'Cette rubrique n’existe pas ou a été déplacée.', action: `<a class="n-btn n-btn--dark" href="index.html">Retour à la une</a>` });
       return;
@@ -430,7 +469,10 @@
     document.title = `${r.nom} — Furnality News`;
     head.className = `n-rub-head ${rubClass(r)}`;
     head.innerHTML = `<div class="n-wrap"><p class="n-crumbs"><a href="index.html">News</a> / ${esc(r.nom)}</p><h1>${esc(r.nom)}</h1>${isFilled(r.description) ? `<p>${esc(r.description)}</p>` : ''}</div>`;
-    const list = ar.data.filter(a => String(a.rubrique_id) === String(r.id)).sort(byDate);
+    const sourceList = arRub.ok
+      ? arRub.data
+      : arAll.data.filter(a => String(a.rubrique_id) === String(r.id));
+    const list = sourceList.slice().sort(byDate);
     box.className = rubClass(r);
     if (!list.length) {
       box.innerHTML = emptyBox('Aucun article dans cette rubrique.', { eyebrow: r.nom, desc: 'Aucun sujet n’a encore été publié dans cette catégorie. Retrouvez toute l’actualité du réseau à la une.', action: `<a class="n-btn n-btn--dark" href="index.html">Retour à la une</a>` });
@@ -579,15 +621,23 @@
 
   /* ---------- Article ---------- */
   async function pageArticle() {
-    const [rr, ar] = await Promise.all([load('/api/news/rubriques'), load('/api/news/articles')]);
+    const id = (new URLSearchParams(location.search).get('id') || '').trim();
+    const validId = /^\d+$/.test(id);
+    const [rr, singleRes, ar] = await Promise.all([
+      load('/api/news/rubriques'),
+      validId ? loadOne(`/api/news/articles/${encodeURIComponent(id)}`) : Promise.resolve({ ok: false, status: 400, data: null }),
+      load('/api/news/articles?limit=100')
+    ]);
     RUBS = rr.data.slice().sort((a, b) => (Number(a.ordre) || 0) - (Number(b.ordre) || 0));
     ARTS = ar.data;
     const box = $('#n-article-root');
-    const id = new URLSearchParams(location.search).get('id');
-    const a = ar.data.find(x => String(x.id) === String(id));
+    const a = singleRes.ok ? singleRes.data : null;
     const r = a ? rubOf(a) : null;
     renderBand(r ? String(r.slug || r.id) : '__none__');
-    if (!ar.ok) { box.innerHTML = `<div style="grid-column:1/-1">${unavailable()}</div>`; return; }
+    if (validId && !singleRes.ok && singleRes.status !== 404 && singleRes.status !== 400) {
+      box.innerHTML = `<div style="grid-column:1/-1">${unavailable()}</div>`;
+      return;
+    }
     if (!a) {
       box.innerHTML = `<div style="grid-column:1/-1">${emptyBox('Article introuvable.', { eyebrow: 'Erreur 404', desc: 'Cet article n’existe pas ou n’est plus publié sur Furnality News.', action: `<a class="n-btn n-btn--dark" href="index.html">Retour à la une</a>` })}</div>`;
       return;
@@ -595,8 +645,8 @@
     document.title = `${a.titre} — Furnality News`;
     const all = ar.data.slice().sort(byDate);
     const paras = String(a.contenu || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
-    const related = all.filter(x => x.id !== a.id && String(x.rubrique_id) === String(a.rubrique_id)).slice(0, 3);
-    const latest = all.filter(x => x.id !== a.id).slice(0, 6);
+    const related = all.filter(x => String(x.id) !== String(a.id) && String(x.rubrique_id) === String(a.rubrique_id)).slice(0, 3);
+    const latest = all.filter(x => String(x.id) !== String(a.id)).slice(0, 6);
     const imgSrc = resolveImage(a.image);
     const rt = readingTime(a.contenu);
 
@@ -694,7 +744,7 @@
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
     try {
-      const reg = await navigator.serviceWorker.register('./sw.js');
+      const reg = await navigator.serviceWorker.register('/news/sw.js', { scope: '/news/' });
       const existingSub = await reg.pushManager.getSubscription();
       btn.hidden = false;
       if (existingSub && Notification.permission === 'granted') {
