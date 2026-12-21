@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ZAPPING BY FURNALITY — Lecteur Watch (v12)
+   ZAPPING BY FURNALITY — Lecteur Watch (v16)
    - Image 2 : icône (icns_url) sur fond de couleur partout (antenne + autres antennes)
    - Radios et ARCHIVE / ARCHIVED masqués
    - Aucune indication Direct / Hors antenne / Bonus
@@ -37,16 +37,19 @@ const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
 /* ==========================================================================
-   COUCHE DONNÉES (v21) — tables Cloudflare : zap_channels / zap_shows /
+   COUCHE DONNÉES (v25) — tables Cloudflare : zap_channels / zap_shows /
    zap_videos / zap_epg.
    >>> Si les routes de ton Worker portent d'autres noms, ne modifie QUE ce bloc.
    Les routes sont essayées dans l'ordre ; la première qui répond est utilisée.
    ========================================================================== */
+/* true = cartes « programme » (affiche + synopsis du programme) ; false = page Watch (miniature + description de la vidéo) */
+const SERIES_VIEW = false;
+
 const API_ROUTES = {
-  channels: ["/api/channels", "/api/zap_channels", "/api/diffusions"],
-  shows:    ["/api/shows", "/api/zap_shows"],
-  videos:   ["/api/videos", "/api/zap_videos"],
-  epg:      ["/api/epg", "/api/zap_epg"]
+  channels: ["/api/zapping/channels", "/zapping/channels", "/api/channels", "/api/zap_channels", "/api/diffusions"],
+  shows:    ["/api/zapping/shows", "/zapping/shows", "/api/shows", "/api/zap_shows"],
+  videos:   ["/api/zapping/videos", "/zapping/videos", "/api/videos", "/api/zap_videos"],
+  epg:      ["/api/zapping/epg", "/zapping/epg", "/api/epg", "/api/zap_epg"]
 };
 
 function pickFirst(obj, keys) {
@@ -57,6 +60,33 @@ function pickFirst(obj, keys) {
   return undefined;
 }
 
+/* Icône de chaîne : icns_url en priorité, sinon toute colonne dont le nom contient « icn » ou « icon » */
+function findIconUrl(raw) {
+  const direct = pickFirst(raw, ["icns_url", "icon_url", "icns", "icn_url", "icone_url", "icon"]);
+  if (direct !== undefined) return direct;
+  const key = Object.keys(raw || {}).find(k => /icn|icon/i.test(k) && /^https?:/i.test(String(raw[k] || "").trim()));
+  return key ? raw[key] : undefined;
+}
+
+/* Nouveau schéma zap_channels : pas de colonne « status » → on la déduit de
+   channel_group (active / bonus), is_active et live_status. */
+const UNAVAILABLE_LIVE_STATUSES = ["coming_soon", "off_air"]; /* statuts grisés ; retire "off_air" pour les rendre à nouveau jouables */
+const CHANNEL_ACCENT_REGISTRY = {};
+
+function deriveChannelStatus(raw) {
+  if (raw.status !== undefined && raw.status !== null && String(raw.status).trim() !== "") return raw.status;
+  if (raw.is_active !== undefined && raw.is_active !== null && String(raw.is_active).trim() === "0") return "ARCHIVE";
+  return String(raw.channel_group ?? "").trim().toLowerCase() === "bonus" ? "BONUS" : "TRUE";
+}
+
+function isUnavailableLiveStatus(channel) {
+  return UNAVAILABLE_LIVE_STATUSES.includes(String((channel && channel.live_status) ?? "").trim().toLowerCase());
+}
+
+function truthyFlag(v) {
+  return ["1", "true", "yes", "oui"].includes(String(v ?? "").trim().toLowerCase());
+}
+
 /* zap_channels : logo_url (grandes cartes) + icns_url (petits emplacements / direct) */
 function normalizeChannel(raw) {
   const logo = pickFirst(raw, ["logo_url", "logo"]);
@@ -65,31 +95,80 @@ function normalizeChannel(raw) {
     nom: pickFirst(raw, ["nom", "name", "title"]) ?? "",
     logo: logo,
     logo_url: logo,
-    icns_url: pickFirst(raw, ["icns_url", "icon_url", "icon"]),
+    icns_url: findIconUrl(raw),
     stream_url: pickFirst(raw, ["stream_url", "live_url", "url"]),
-    status: raw.status ?? "",
+    status: deriveChannelStatus(raw),
     role: raw.role ?? ""
   };
 }
 
-/* zap_shows (programmes TV) et zap_videos (vidéos hors série) → même format de carte */
-function normalizeShow(raw, isVideo) {
-  return {
-    ...raw,
-    id: isVideo ? `v${raw.id}` : raw.id,
-    _isVideo: Boolean(isVideo),
-    nom: pickFirst(raw, ["nom", "name", "title"]) ?? "",
-    diffusion_id: pickFirst(raw, ["diffusion_id", "channel_id", "chaine_id"]) ?? "",
-    description: pickFirst(raw, ["description", "synopsis"]),
-    image: pickFirst(raw, ["image", "image_url", "thumbnail_url", "thumbnail"]),
-    video_url: pickFirst(raw, ["video_url", "url"]),
-    podcast_url: pickFirst(raw, ["podcast_url", "audio_url"]),
-    saison: pickFirst(raw, ["saison", "season"]),
-    episode: pickFirst(raw, ["episode", "episode_number"]),
-    episode_name: pickFirst(raw, ["episode_name", "episode_title"]),
-    production: pickFirst(raw, ["production", "studio"]),
-    is_featured: raw.is_featured
-  };
+/* zap_shows (programmes) + zap_videos (épisodes si show_id, hors-séries sinon)
+   → entrées « épisode » : nom = titre du programme, episode_name = titre de la vidéo.
+   Un programme sans vidéo (ex. « à venir ») devient une entrée sans média (id préfixé s). */
+function isPublishedRow(row) {
+  return !row || row.is_published === undefined || row.is_published === null || String(row.is_published).trim() !== "0";
+}
+
+function buildCatalogEntries(rawShows, rawVideos) {
+  const showsById = new Map();
+  rawShows.forEach(s => showsById.set(String(s.id), s));
+  const withVideos = new Set();
+  const entries = [];
+
+  rawVideos.forEach(v => {
+    const hasShowId = v.show_id !== undefined && v.show_id !== null && String(v.show_id).trim() !== "";
+    const show = hasShowId ? showsById.get(String(v.show_id)) : null;
+    if (show) withVideos.add(String(show.id));
+    const hidden = !isPublishedRow(v) || (show && !isPublishedRow(show));
+    const vTitle = pickFirst(v, ["title", "name", "nom"]) ?? "";
+    const poster = pickFirst(show, ["poster_url", "backdrop_url"]);
+    const thumb = pickFirst(v, ["thumbnail_url", "image_url", "image"]);
+    const vDesc = pickFirst(v, ["description"]);
+    const sDesc = pickFirst(show, ["description", "synopsis"]);
+    const kind = String(v.video_type ?? "").trim().toLowerCase();
+    const isAudio = ["audio", "podcast", "mp3"].includes(kind);
+    entries.push({
+      ...v,
+      _key: show ? `show|${show.id}` : `video|${v.id}`,
+      nom: show ? (pickFirst(show, ["title", "name", "nom"]) ?? v.show_title ?? vTitle) : vTitle,
+      episode_name: show ? vTitle : undefined,
+      diffusion_id: pickFirst(v, ["channel_id"]) ?? pickFirst(show, ["channel_id"]) ?? "",
+      description: SERIES_VIEW ? (sDesc ?? vDesc) : (vDesc ?? sDesc),
+      image: SERIES_VIEW ? (poster ?? thumb) : (thumb ?? poster),
+      poster: poster ?? thumb,
+      production: pickFirst(show, ["production"]) ?? pickFirst(v, ["production"]),
+      saison: pickFirst(v, ["season_number", "saison", "season"]),
+      episode: pickFirst(v, ["episode_number", "episode"]),
+      video_url: isAudio ? undefined : pickFirst(v, ["video_url", "url"]),
+      podcast_url: isAudio ? pickFirst(v, ["video_url", "url"]) : pickFirst(v, ["podcast_url", "audio_url"]),
+      is_featured: truthyFlag(show ? show.is_featured : v.is_featured) ? "TRUE" : "FALSE",
+      status: hidden ? "ARCHIVE" : "TRUE",
+      show_status: show ? show.status : undefined
+    });
+  });
+
+  rawShows.forEach(s => {
+    if (withVideos.has(String(s.id))) return;
+    const poster = pickFirst(s, ["poster_url", "backdrop_url", "image"]);
+    entries.push({
+      ...s,
+      id: `s${s.id}`,
+      _key: `show|${s.id}`,
+      _comingSoon: true,
+      nom: pickFirst(s, ["title", "name", "nom"]) ?? "",
+      diffusion_id: pickFirst(s, ["channel_id"]) ?? "",
+      description: pickFirst(s, ["description", "synopsis"]),
+      image: poster,
+      poster: poster,
+      production: pickFirst(s, ["production"]),
+      saison: undefined, episode: undefined, episode_name: undefined,
+      video_url: undefined, podcast_url: undefined,
+      is_featured: truthyFlag(s.is_featured) ? "TRUE" : "FALSE",
+      status: isPublishedRow(s) ? "TRUE" : "ARCHIVE",
+      show_status: s.status
+    });
+  });
+  return entries;
 }
 
 async function fetchTable(workerUrl, routes, required) {
@@ -115,9 +194,18 @@ async function loadZappingData(workerUrl, options = {}) {
     fetchTable(workerUrl, API_ROUTES.videos, false),
     options.epg ? fetchTable(workerUrl, API_ROUTES.epg, false) : Promise.resolve([])
   ]);
+  const normalizedChannels = channels.map(normalizeChannel)
+    .sort((a, b) => numOr(a.display_order, Infinity) - numOr(b.display_order, Infinity));
+  normalizedChannels.forEach(c => {
+    const accent = String(c.accent_color ?? "").trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(accent) && c.nom) CHANNEL_ACCENT_REGISTRY[String(c.nom).trim().toLowerCase()] = accent;
+  });
+  if (normalizedChannels.length && !normalizedChannels.some(c => isFilled(c.icns_url))) {
+    console.warn("[Zapping] Aucune icône (icns_url) reçue de l'API. Colonnes reçues :", Object.keys(channels[0] || {}));
+  }
   return {
-    rawChannels: channels.map(normalizeChannel),
-    rawShows: [...shows.map(s => normalizeShow(s, false)), ...videos.map(v => normalizeShow(v, true))],
+    rawChannels: normalizedChannels,
+    rawShows: buildCatalogEntries(shows, videos),
     epg: epg
   };
 }
@@ -172,7 +260,7 @@ function getChannelColor(name, role = "") {
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
-  if (!key) return "#000000";
+  if (!key) return CHANNEL_ACCENT_REGISTRY[lower] || "#000000";
   const varName = CHANNEL_COLOR_VARS[key];
   return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || CHANNEL_COLOR_FALLBACKS[varName] || "#000000";
 }
@@ -212,9 +300,7 @@ function isSafeHttpUrl(url) {
 
 function getChannelIcon(channel) {
   if (!channel) return "";
-  if (isFilled(channel.icns_url) && isSafeHttpUrl(channel.icns_url)) return String(channel.icns_url).trim();
-  if (isFilled(channel.logo) && isSafeHttpUrl(channel.logo)) return String(channel.logo).trim();
-  return "";
+  return isFilled(channel.icns_url) && isSafeHttpUrl(channel.icns_url) ? String(channel.icns_url).trim() : "";
 }
 
 function normalizeStatus(item) {
@@ -233,7 +319,7 @@ function isArchivedChannel(channel) {
 function isLivePlayable(channel) {
   if (!channel || isArchivedChannel(channel) || isRadioChannel(channel)) return false;
   const s = normalizeStatus(channel);
-  return (s === "TRUE" || s === "BONUS") && isFilled(channel.stream_url) && isSafeHttpUrl(channel.stream_url);
+  return (s === "TRUE" || s === "BONUS") && !isUnavailableLiveStatus(channel) && isFilled(channel.stream_url) && isSafeHttpUrl(channel.stream_url);
 }
 
 function findBroadcaster(diffusions, show) {
@@ -242,7 +328,7 @@ function findBroadcaster(diffusions, show) {
 }
 
 function seriesKey(show) {
-  if (show && show._isVideo) return `video|${show.id}`;
+  if (show && show._key) return show._key;
   return `${String(show.diffusion_id ?? "").trim()}|${String(show.nom || "").trim().toLowerCase()}`;
 }
 
@@ -419,14 +505,9 @@ async function initWatchPage() {
         const rawMatch = rawDiffusions.find(d => String(d.id).trim() === String(rawLiveParam).trim());
         if (!rawMatch) return showErrorState("Chaîne introuvable", "Cette antenne n'existe pas.");
         if (isArchivedChannel(rawMatch) || isRadioChannel(rawMatch)) return showErrorState("Chaîne indisponible", "Cette antenne n'est pas accessible.");
-        if (!isLivePlayable(rawMatch)) {
-          /* Chaîne hors antenne : on renvoie vers sa fiche (écran « non disponible ») */
-          window.location.replace(`chaines.html?id=${encodeURIComponent(rawMatch.id)}`);
-          return;
-        }
         liveChannel = rawMatch;
       } else {
-        liveChannel = diffusions.find(d => isLivePlayable(d)) || null;
+        liveChannel = diffusions.find(d => isLivePlayable(d)) || diffusions[0] || null;
       }
       if (!liveChannel) return showErrorState("Aucune chaîne disponible", "Aucune chaîne TV n'est disponible.");
 
@@ -538,7 +619,12 @@ function renderLivePlayer(channel) {
   const color = getChannelColor(channel.nom, channel.role);
 
   if (!isLivePlayable(channel)) {
-    wrapper.innerHTML = `<div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">Flux indisponible.</div>`;
+    wrapper.innerHTML = `
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex flex-col items-center justify-center gap-3 text-center p-8" style="border-top-color:${color};">
+        <i data-lucide="tv" width="36" height="36" class="text-neutral-400"></i>
+        <p class="text-sm font-bold text-white">Chaîne non disponible</p>
+        <p class="text-xs text-neutral-300 max-w-md">${esc(channel.nom)} n’est pas diffusée en direct pour le moment.</p>
+      </div>`;
     return;
   }
 
@@ -570,7 +656,7 @@ function renderOtherLiveChannels(currentChannel, diffusions, epg = []) {
   if (heading) heading.textContent = "Autres antennes";
   list.innerHTML = "";
 
-  others.slice(0, 6).forEach(ch => {
+  others.forEach(ch => {
     const col = getChannelColor(ch.nom, ch.role);
     const fg = getReadableTextColor(col);
     const live = isLivePlayable(ch);
@@ -578,12 +664,12 @@ function renderOtherLiveChannels(currentChannel, diffusions, epg = []) {
     const nowTitle = epgTitle(getNowPlaying(ch.id, epg));
 
     const a = document.createElement("a");
-    a.href = live ? `watch.html?live=${encodeURIComponent(ch.id)}` : `chaines.html?id=${encodeURIComponent(ch.id)}`;
-    a.className = "flex items-center gap-3 p-2.5 bg-[#1f1f1f] hover:bg-[#262626] border-l-4 transition-colors group";
+    a.href = `watch.html?live=${encodeURIComponent(ch.id)}`;
+    a.className = `flex items-center gap-3 p-2.5 bg-[#1f1f1f] hover:bg-[#262626] border-l-4 transition-colors group${live ? "" : " opacity-60"}`;
     a.style.borderLeftColor = col;
 
     a.innerHTML = `
-      <div class="w-10 h-10 p-1.5 flex items-center justify-center flex-shrink-0" style="background-color:${col}; color:${fg};">
+      <div class="w-10 h-10 p-1.5 flex items-center justify-center flex-shrink-0${live ? "" : " grayscale"}" style="background-color:${col}; color:${fg};">
         ${iconUrl ? `<img src="${esc(iconUrl)}" alt="${esc(ch.nom)}" class="w-full h-full object-contain">` : `<span class="text-xs font-bold">${esc((ch.nom || "?").charAt(0).toUpperCase())}</span>`}
       </div>
       <div class="min-w-0 flex-1">
@@ -656,7 +742,7 @@ function renderPlayer(show, broadcaster, podcast) {
   const color = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
   const mediaUrl = podcast ? show.podcast_url : show.video_url;
   if (!isFilled(mediaUrl) || !isSafeHttpUrl(mediaUrl)) {
-    wrapper.innerHTML = `<div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">Média indisponible.</div>`;
+    wrapper.innerHTML = `<div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">${show._comingSoon ? "Ce programme sera bientôt disponible." : "Média indisponible."}</div>`;
     return;
   }
   if (podcast) {
@@ -782,7 +868,9 @@ function renderChannelShows(broadcaster, shows, diffusions, currentShow) {
   if (titleSpan) titleSpan.textContent = `Autres programmes sur ${broadcaster.nom}`;
 
   const chShows = shows.filter(s => String(s.diffusion_id ?? "").trim() === String(broadcaster.id).trim());
-  const unique = buildUniqueSeriesList(chShows).filter(s => !currentShow || seriesKey(s) !== seriesKey(currentShow));
+  const unique = buildUniqueSeriesList(chShows)
+    .filter(s => !currentShow || seriesKey(s) !== seriesKey(currentShow))
+    .map(s => ({ ...s, image: s.poster || s.image }));
   if (!unique.length) { section.classList.add("hidden"); return; }
 
   const col = getChannelColor(broadcaster.nom, broadcaster.role);
