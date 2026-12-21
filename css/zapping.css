@@ -472,3 +472,16 @@ a.bbc-channel-card:hover {
   border-top: 4px solid var(--bbc-red);
   color: #ffffff;
 }
+
+.bbc-channel-card--offline {
+  background-color: #e5e5e5 !important;
+  border-top-color: #a3a3a3 !important;
+  color: #525252 !important;
+  cursor: not-allowed;
+  pointer-events: none;
+  opacity: 0.75;
+}
+.bbc-channel-card--offline img {
+  filter: grayscale(100%);
+  opacity: 0.65;
+}
