@@ -1,14 +1,8 @@
 /* ==========================================================================
-   ZAPPING BY FURNALITY — Lecteur Watch (v10)
-   Modes supportés :
-     - ?live=auto (ou sans paramètre) : lance la 1re antenne TV active
-     - ?live=<diffusion_id>           : direct de la chaîne demandée
-     - ?id=<show_id>                  : replay vidéo
-   Règles :
-     - Chaînes ARCHIVE / ARCHIVED et Radios masquées / bloquées
-     - Chaînes BONUS affichées (jouables si stream_url renseigné)
-     - Icône (icns_url) sur fond de couleur partout (plus de fond blanc)
-     - Aucune indication « En direct » / « Hors antenne »
+   ZAPPING BY FURNALITY — Lecteur Watch (v11)
+   - Image 2 : icône (icns_url) sur fond de couleur partout (antenne + autres antennes)
+   - Radios et ARCHIVE / ARCHIVED masqués
+   - Aucune indication Direct / Hors antenne / Bonus
    ========================================================================== */
 
 const CHANNEL_COLOR_VARS = {
@@ -43,8 +37,7 @@ const DEFAULT_WORKER_URL = "https://furnality-api.darkeoftime.workers.dev";
 const HISTORY_STORAGE_KEY = "furnality_zapping_history_v1";
 
 function getRadioColor() {
-  const fromCss = getComputedStyle(document.documentElement).getPropertyValue("--rdo-indigo").trim();
-  return fromCss || "#5a189a";
+  return getComputedStyle(document.documentElement).getPropertyValue("--rdo-indigo").trim() || "#5a189a";
 }
 
 function isRadioName(name) {
@@ -66,25 +59,19 @@ function isRadioChannel(channel) {
 }
 
 function getChannelColor(name, role = "") {
-  if (String(role).trim().toUpperCase() === "RDO" || isRadioName(name)) {
-    return getRadioColor();
-  }
+  if (String(role).trim().toUpperCase() === "RDO" || isRadioName(name)) return getRadioColor();
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
   if (!key) return "#000000";
   const varName = CHANNEL_COLOR_VARS[key];
-  const fromCss = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
-  return fromCss || CHANNEL_COLOR_FALLBACKS[varName] || "#000000";
+  return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || CHANNEL_COLOR_FALLBACKS[varName] || "#000000";
 }
 
 function getReadableTextColor(hexColor) {
   if (!hexColor || typeof hexColor !== "string") return "#ffffff";
   const cleaned = hexColor.trim().replace("#", "");
-  let full = cleaned;
-  if (cleaned.length === 3) {
-    full = cleaned.split("").map(c => c + c).join("");
-  }
+  const full = cleaned.length === 3 ? cleaned.split("").map(c => c + c).join("") : cleaned;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) return "#ffffff";
   const r = parseInt(full.slice(0, 2), 16) / 255;
   const g = parseInt(full.slice(2, 4), 16) / 255;
@@ -96,20 +83,12 @@ function getReadableTextColor(hexColor) {
 
 function esc(value) {
   return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function isFilled(value) {
-  return (
-    value !== null &&
-    value !== undefined &&
-    String(value).trim() !== "" &&
-    String(value).trim().toUpperCase() !== "NULL"
-  );
+  return value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim().toUpperCase() !== "NULL";
 }
 
 function isSafeHttpUrl(url) {
@@ -124,12 +103,8 @@ function isSafeHttpUrl(url) {
 
 function getChannelIcon(channel) {
   if (!channel) return "";
-  if (isFilled(channel.icns_url) && isSafeHttpUrl(channel.icns_url)) {
-    return String(channel.icns_url).trim();
-  }
-  if (isFilled(channel.logo) && isSafeHttpUrl(channel.logo)) {
-    return String(channel.logo).trim();
-  }
+  if (isFilled(channel.icns_url) && isSafeHttpUrl(channel.icns_url)) return String(channel.icns_url).trim();
+  if (isFilled(channel.logo) && isSafeHttpUrl(channel.logo)) return String(channel.logo).trim();
   return "";
 }
 
@@ -144,10 +119,6 @@ function isArchivedStatus(status) {
 
 function isArchivedChannel(channel) {
   return isArchivedStatus(normalizeStatus(channel));
-}
-
-function isBonusChannel(channel) {
-  return normalizeStatus(channel) === "BONUS";
 }
 
 function isLivePlayable(channel) {
@@ -192,16 +163,12 @@ function buildUniqueSeriesList(shows) {
   shows.forEach(show => {
     const key = seriesKey(show);
     const existing = uniqueMap.get(key);
-    if (!existing || compareShowOrder(show, existing) < 0) {
-      uniqueMap.set(key, show);
-    }
+    if (!existing || compareShowOrder(show, existing) < 0) uniqueMap.set(key, show);
   });
   return Array.from(uniqueMap.values());
 }
 
-function pad2(n) {
-  return String(n).padStart(2, "0");
-}
+function pad2(n) { return String(n).padStart(2, "0"); }
 
 function episodeTitle(show) {
   if (isFilled(show.episode_name)) return String(show.episode_name).trim();
@@ -231,13 +198,8 @@ function refreshIcons() {
 function setLiveSubnavActive(active) {
   const link = document.querySelector('.zapping-subnav-link[data-subnav="live"]');
   if (!link) return;
-  if (active) {
-    link.classList.add("active");
-    link.setAttribute("aria-current", "page");
-  } else {
-    link.classList.remove("active");
-    link.removeAttribute("aria-current");
-  }
+  if (active) { link.classList.add("active"); link.setAttribute("aria-current", "page"); }
+  else { link.classList.remove("active"); link.removeAttribute("aria-current"); }
 }
 
 function setPillStyle(pill, text, bgColor) {
@@ -251,42 +213,20 @@ function normalizeMediaUrl(rawUrl, options = {}) {
   const autoplay = Boolean(options.autoplay);
   const url = String(rawUrl || "").trim();
   if (!isSafeHttpUrl(url)) return null;
-
   const autoParam = autoplay ? "autoplay=1&" : "";
 
-  if (url.includes("youtube.com/watch?v=")) {
-    const id = url.split("v=")[1].split("&")[0];
-    return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(id)}?${autoParam}rel=0` };
-  }
-  if (url.includes("youtube.com/live/")) {
-    const id = url.split("youtube.com/live/")[1].split(/[?&/]/)[0];
-    return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(id)}?${autoParam}rel=0` };
-  }
-  if (url.includes("youtu.be/")) {
-    const id = url.split("youtu.be/")[1].split(/[?&/]/)[0];
-    return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(id)}?${autoParam}rel=0` };
-  }
-  if (url.includes("youtube.com/embed/")) {
-    return { type: "iframe", src: url };
-  }
+  if (url.includes("youtube.com/watch?v=")) return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(url.split("v=")[1].split("&")[0])}?${autoParam}rel=0` };
+  if (url.includes("youtube.com/live/")) return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(url.split("youtube.com/live/")[1].split(/[?&/]/)[0])}?${autoParam}rel=0` };
+  if (url.includes("youtu.be/")) return { type: "iframe", src: `https://www.youtube.com/embed/${encodeURIComponent(url.split("youtu.be/")[1].split(/[?&/]/)[0])}?${autoParam}rel=0` };
+  if (url.includes("youtube.com/embed/")) return { type: "iframe", src: url };
 
   const twitchMatch = url.match(/twitch\.tv\/([A-Za-z0-9_]+)/);
   if (twitchMatch && !url.includes("player.twitch.tv")) {
     const host = window.location.hostname || "furnality.pages.dev";
-    return {
-      type: "iframe",
-      src: `https://player.twitch.tv/?channel=${encodeURIComponent(twitchMatch[1])}&parent=${encodeURIComponent(host)}&autoplay=${autoplay ? "true" : "false"}`
-    };
+    return { type: "iframe", src: `https://player.twitch.tv/?channel=${encodeURIComponent(twitchMatch[1])}&parent=${encodeURIComponent(host)}&autoplay=${autoplay ? "true" : "false"}` };
   }
-
-  if (/\.m3u8(\?.*)?(#.*)?$/i.test(url)) {
-    return { type: "hls", src: url };
-  }
-
-  if (/\.(mp4|webm|ogg)(\?.*)?(#.*)?$/i.test(url)) {
-    return { type: "video", src: url };
-  }
-
+  if (/\.m3u8(\?.*)?(#.*)?$/i.test(url)) return { type: "hls", src: url };
+  if (/\.(mp4|webm|ogg)(\?.*)?(#.*)?$/i.test(url)) return { type: "video", src: url };
   return { type: "iframe", src: url };
 }
 
@@ -296,25 +236,18 @@ function attachHlsStream(mediaEl, streamUrl, autoPlay = true) {
     if (autoPlay) mediaEl.play().catch(() => {});
     return;
   }
-
   const startHls = () => {
     if (window.Hls && window.Hls.isSupported()) {
       const hls = new window.Hls();
       hls.loadSource(streamUrl);
       hls.attachMedia(mediaEl);
-      if (autoPlay) {
-        hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-          mediaEl.play().catch(() => {});
-        });
-      }
+      if (autoPlay) hls.on(window.Hls.Events.MANIFEST_PARSED, () => mediaEl.play().catch(() => {}));
     } else {
       mediaEl.src = streamUrl;
     }
   };
-
-  if (window.Hls) {
-    startHls();
-  } else {
+  if (window.Hls) startHls();
+  else {
     const script = document.createElement("script");
     script.src = "https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js";
     script.onload = startHls;
@@ -326,15 +259,11 @@ function initCopyButton() {
   const btn = document.getElementById("copy-link-btn");
   const label = document.getElementById("copy-link-label");
   if (!btn || !label) return;
-
   btn.addEventListener("click", async () => {
     const url = window.location.href;
     let copied = false;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      try {
-        await navigator.clipboard.writeText(url);
-        copied = true;
-      } catch (e) {}
+      try { await navigator.clipboard.writeText(url); copied = true; } catch (e) {}
     }
     if (!copied) {
       try {
@@ -361,56 +290,37 @@ async function initWatchPage() {
   const urlParams = new URLSearchParams(window.location.search);
   const showId = urlParams.get("id");
   const rawLiveParam = urlParams.get("live");
-
   const isLiveMode = Boolean(rawLiveParam) || !showId;
   setLiveSubnavActive(isLiveMode);
 
   try {
     const workerUrl = typeof CLOUDFLARE_WORKER_URL !== "undefined" ? CLOUDFLARE_WORKER_URL : DEFAULT_WORKER_URL;
-
     const [resDiff, resShows] = await Promise.all([
       fetch(`${workerUrl}/api/diffusions`),
       fetch(`${workerUrl}/api/shows`)
     ]);
-
-    if (!resDiff.ok || !resShows.ok) {
-      throw new Error("Erreur de communication avec le serveur.");
-    }
+    if (!resDiff.ok || !resShows.ok) throw new Error("Erreur de communication avec le serveur.");
 
     const rawDiffusions = await resDiff.json();
     const rawShows = await resShows.json();
 
     const hiddenIds = new Set(
-      rawDiffusions
-        .filter(d => isArchivedChannel(d) || isRadioChannel(d))
-        .map(d => String(d.id).trim())
+      rawDiffusions.filter(d => isArchivedChannel(d) || isRadioChannel(d)).map(d => String(d.id).trim())
     );
     const diffusions = rawDiffusions.filter(d => !isArchivedChannel(d) && !isRadioChannel(d));
-    const shows = rawShows.filter(s =>
-      !isArchivedStatus(normalizeStatus(s)) && !hiddenIds.has(String(s.diffusion_id ?? "").trim())
-    );
+    const shows = rawShows.filter(s => !isArchivedStatus(normalizeStatus(s)) && !hiddenIds.has(String(s.diffusion_id ?? "").trim()));
 
     if (isLiveMode) {
       let liveChannel = null;
       if (rawLiveParam && rawLiveParam !== "auto") {
         const rawMatch = rawDiffusions.find(d => String(d.id).trim() === String(rawLiveParam).trim());
-        if (!rawMatch) {
-          showErrorState("Chaîne introuvable", "Cette antenne n'existe pas ou l'adresse est invalide.");
-          return;
-        }
-        if (isArchivedChannel(rawMatch) || isRadioChannel(rawMatch)) {
-          showErrorState("Chaîne indisponible", "Cette antenne n'est pas accessible sur Zapping.");
-          return;
-        }
+        if (!rawMatch) return showErrorState("Chaîne introuvable", "Cette antenne n'existe pas.");
+        if (isArchivedChannel(rawMatch) || isRadioChannel(rawMatch)) return showErrorState("Chaîne indisponible", "Cette antenne n'est pas accessible.");
         liveChannel = rawMatch;
       } else {
         liveChannel = diffusions.find(d => isLivePlayable(d)) || diffusions[0] || null;
       }
-
-      if (!liveChannel) {
-        showErrorState("Aucune chaîne disponible", "Aucune chaîne TV n'est disponible pour le moment.");
-        return;
-      }
+      if (!liveChannel) return showErrorState("Aucune chaîne disponible", "Aucune chaîne TV n'est disponible.");
 
       renderLiveMetadata(liveChannel);
       renderLivePlayer(liveChannel);
@@ -420,10 +330,7 @@ async function initWatchPage() {
       if (epSec) epSec.classList.add("hidden");
     } else {
       const currentShow = shows.find(s => String(s.id).trim() === String(showId).trim());
-      if (!currentShow) {
-        showErrorState("Programme introuvable", "L'épisode demandé n'est plus disponible ou n'existe pas.");
-        return;
-      }
+      if (!currentShow) return showErrorState("Programme introuvable", "L'épisode demandé n'est plus disponible.");
 
       recordWatched(currentShow.id);
       const broadcaster = findBroadcaster(diffusions, currentShow);
@@ -432,10 +339,7 @@ async function initWatchPage() {
       renderMetadata(currentShow, broadcaster, podcast);
       renderPlayer(currentShow, broadcaster, podcast);
 
-      const episodes = shows
-        .filter(s => seriesKey(s) === seriesKey(currentShow))
-        .sort(compareShowOrder);
-
+      const episodes = shows.filter(s => seriesKey(s) === seriesKey(currentShow)).sort(compareShowOrder);
       renderEpisodeNav(episodes, currentShow);
       renderUpNext(episodes, currentShow, broadcaster, podcast);
       renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast);
@@ -458,9 +362,7 @@ function showErrorState(title, message) {
         <i data-lucide="alert-circle" width="36" height="36" class="text-[#c8102e]"></i>
         <h2 class="text-lg font-bold text-white">${esc(title)}</h2>
         <p class="text-xs text-neutral-300 max-w-md">${esc(message)}</p>
-        <a href="index.html" class="mt-2 inline-block px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] hover:text-white transition-colors">
-          Retour à Zapping
-        </a>
+        <a href="index.html" class="mt-2 inline-block px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] hover:text-white transition-colors">Retour à Zapping</a>
       </div>
     `;
   }
@@ -484,7 +386,7 @@ function renderLiveMetadata(channel) {
   if (panel) panel.style.borderTopColor = channelColor;
 
   const pill = document.getElementById("hero-pill");
-  setPillStyle(pill, isBonusChannel(channel) ? "Bonus" : "Télévision", channelColor);
+  setPillStyle(pill, channel.nom, channelColor);
 
   const backLink = document.getElementById("watch-back-link");
   const backLabel = document.getElementById("watch-back-label");
@@ -492,25 +394,15 @@ function renderLiveMetadata(channel) {
   if (backLabel) backLabel.textContent = "Toutes les chaînes";
 
   document.title = `${channel.nom} — Zapping | Furnality`;
-
   const titleEl = document.getElementById("media-title");
   if (titleEl) titleEl.textContent = channel.nom;
-
   const epTitleEl = document.getElementById("episode-title");
   if (epTitleEl) epTitleEl.textContent = channel.nom;
-
   const descEl = document.getElementById("media-description");
-  if (descEl) {
-    descEl.textContent = isFilled(channel.description)
-      ? channel.description
-      : `Antenne ${channel.nom} sur Zapping.`;
-  }
+  if (descEl) descEl.textContent = isFilled(channel.description) ? channel.description : `Antenne ${channel.nom} sur Zapping.`;
 
   const badgeEl = document.getElementById("badge-broadcaster");
-  if (badgeEl) {
-    badgeEl.textContent = channel.nom;
-    badgeEl.classList.remove("hidden");
-  }
+  if (badgeEl) { badgeEl.textContent = channel.nom; badgeEl.classList.remove("hidden"); }
 
   const logoWrap = document.getElementById("broadcaster-logo-wrap");
   const logoImg = document.getElementById("broadcaster-logo");
@@ -524,12 +416,8 @@ function renderLiveMetadata(channel) {
 
   const chLink = document.getElementById("channel-catalog-link");
   if (chLink) chLink.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
-
   const chCta = document.getElementById("channel-page-cta");
-  if (chCta) {
-    chCta.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
-    chCta.classList.remove("hidden");
-  }
+  if (chCta) { chCta.href = `chaines.html?id=${encodeURIComponent(channel.id)}`; chCta.classList.remove("hidden"); }
 }
 
 function renderLivePlayer(channel) {
@@ -538,48 +426,24 @@ function renderLivePlayer(channel) {
   const color = getChannelColor(channel.nom, channel.role);
 
   if (!isLivePlayable(channel)) {
-    wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex flex-col items-center justify-center p-8 text-center gap-3" style="border-top-color:${color};">
-        <i data-lucide="${isBonusChannel(channel) ? "sparkles" : "tv"}" width="36" height="36" class="text-neutral-400"></i>
-        <p class="text-sm font-bold text-white">Aucun flux vidéo actif pour ${esc(channel.nom)}.</p>
-        <p class="text-xs text-neutral-400 max-w-md">Retrouvez les programmes disponibles de cette chaîne juste en dessous.</p>
-      </div>
-    `;
+    wrapper.innerHTML = `<div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">Flux indisponible.</div>`;
     return;
   }
 
   const parsed = normalizeMediaUrl(channel.stream_url, { autoplay: true });
-  if (!parsed) {
-    wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex items-center justify-center p-8 text-sm text-neutral-300">
-        Flux vidéo indisponible pour le moment.
-      </div>
-    `;
-    return;
-  }
+  if (!parsed) return;
 
   if (parsed.type === "hls" || parsed.type === "video") {
-    wrapper.innerHTML = `
-      <div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
-        <video id="live-video-player" controls autoplay playsinline class="w-full aspect-video bg-black"></video>
-      </div>
-    `;
+    wrapper.innerHTML = `<div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};"><video id="live-video-player" controls autoplay playsinline class="w-full aspect-video bg-black"></video></div>`;
     const videoEl = document.getElementById("live-video-player");
     if (videoEl) {
-      if (parsed.type === "hls") {
-        attachHlsStream(videoEl, parsed.src, true);
-      } else {
-        videoEl.src = parsed.src;
-      }
+      if (parsed.type === "hls") attachHlsStream(videoEl, parsed.src, true);
+      else videoEl.src = parsed.src;
     }
     return;
   }
 
-  wrapper.innerHTML = `
-    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
-      <iframe src="${esc(parsed.src)}" title="${esc(channel.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-    </div>
-  `;
+  wrapper.innerHTML = `<div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};"><iframe src="${esc(parsed.src)}" title="${esc(channel.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`;
 }
 
 function renderOtherLiveChannels(currentChannel, diffusions) {
@@ -589,7 +453,7 @@ function renderOtherLiveChannels(currentChannel, diffusions) {
   if (!upnext || !list) return;
 
   const others = diffusions.filter(d => String(d.id).trim() !== String(currentChannel.id).trim());
-  if (others.length === 0) return;
+  if (!others.length) return;
 
   if (heading) heading.textContent = "Autres antennes";
   list.innerHTML = "";
@@ -607,63 +471,44 @@ function renderOtherLiveChannels(currentChannel, diffusions) {
 
     a.innerHTML = `
       <div class="w-10 h-10 p-1.5 flex items-center justify-center flex-shrink-0" style="background-color:${col}; color:${fg};">
-        ${iconUrl
-          ? `<img src="${esc(iconUrl)}" alt="${esc(ch.nom)}" class="w-full h-full object-contain">`
-          : `<span class="text-xs font-bold">${esc((ch.nom || "?").charAt(0).toUpperCase())}</span>`
-        }
+        ${iconUrl ? `<img src="${esc(iconUrl)}" alt="${esc(ch.nom)}" class="w-full h-full object-contain">` : `<span class="text-xs font-bold">${esc((ch.nom || "?").charAt(0).toUpperCase())}</span>`}
       </div>
       <div class="min-w-0 flex-1">
         <p class="text-xs font-bold text-white truncate group-hover:underline underline-offset-4">${esc(ch.nom)}</p>
-        ${isBonusChannel(ch) ? `<span class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Bonus</span>` : ""}
       </div>
     `;
     list.appendChild(a);
   });
-
   upnext.classList.remove("hidden");
 }
 
 function renderMetadata(show, broadcaster, podcast) {
   const channelName = broadcaster ? broadcaster.nom : "Zapping";
   const channelColor = getChannelColor(channelName, broadcaster ? broadcaster.role : "");
-
   const mainEl = document.getElementById("main-content");
   if (mainEl) mainEl.style.setProperty("--channel-color", channelColor);
-
   const panel = document.getElementById("episode-panel");
   if (panel) panel.style.borderTopColor = channelColor;
-
   const pill = document.getElementById("hero-pill");
   setPillStyle(pill, podcast ? "Podcast" : "Replay", channelColor);
 
   document.title = `${show.nom} — ${episodeTitle(show)} | Zapping`;
-
   const titleEl = document.getElementById("media-title");
   if (titleEl) titleEl.textContent = show.nom;
-
   const subtitleEl = document.getElementById("episode-subtitle");
   if (subtitleEl) {
     const epT = episodeTitle(show);
-    if (epT && epT !== show.nom) {
-      subtitleEl.textContent = epT;
-      subtitleEl.classList.remove("hidden");
-    }
+    if (epT && epT !== show.nom) { subtitleEl.textContent = epT; subtitleEl.classList.remove("hidden"); }
   }
-
   const epTitlePanel = document.getElementById("episode-title");
   if (epTitlePanel) epTitlePanel.textContent = episodeTitle(show);
-
   const descEl = document.getElementById("media-description");
   if (descEl) descEl.textContent = show.description || "Aucune description disponible.";
 
   const seEl = document.getElementById("badge-season-episode");
   const sep1 = document.getElementById("meta-sep-1");
   const prodEl = document.getElementById("badge-production");
-
-  if (seEl) {
-    seEl.textContent = episodeLabel(show);
-    seEl.classList.remove("hidden");
-  }
+  if (seEl) { seEl.textContent = episodeLabel(show); seEl.classList.remove("hidden"); }
   if (isFilled(show.production) && prodEl) {
     if (sep1) sep1.classList.remove("hidden");
     prodEl.textContent = String(show.production).trim();
@@ -671,10 +516,7 @@ function renderMetadata(show, broadcaster, podcast) {
   }
 
   const badgeBroadcaster = document.getElementById("badge-broadcaster");
-  if (badgeBroadcaster) {
-    badgeBroadcaster.textContent = channelName;
-    badgeBroadcaster.classList.remove("hidden");
-  }
+  if (badgeBroadcaster) { badgeBroadcaster.textContent = channelName; badgeBroadcaster.classList.remove("hidden"); }
 
   const logoWrap = document.getElementById("broadcaster-logo-wrap");
   const logoImg = document.getElementById("broadcaster-logo");
@@ -689,12 +531,8 @@ function renderMetadata(show, broadcaster, podcast) {
   if (broadcaster) {
     const chLink = document.getElementById("channel-catalog-link");
     if (chLink) chLink.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
-
     const chCta = document.getElementById("channel-page-cta");
-    if (chCta) {
-      chCta.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
-      chCta.classList.remove("hidden");
-    }
+    if (chCta) { chCta.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`; chCta.classList.remove("hidden"); }
   }
 }
 
@@ -703,58 +541,26 @@ function renderPlayer(show, broadcaster, podcast) {
   if (!wrapper) return;
   const color = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
   const mediaUrl = podcast ? show.podcast_url : show.video_url;
-
   if (!isFilled(mediaUrl) || !isSafeHttpUrl(mediaUrl)) {
-    wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">
-        Média indisponible pour cet épisode.
-      </div>
-    `;
+    wrapper.innerHTML = `<div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">Média indisponible.</div>`;
     return;
   }
-
   if (podcast) {
-    wrapper.innerHTML = `
-      <div class="w-full bg-[#141414] border border-[#2e2e2e] border-t-4 p-6 sm:p-8 flex flex-col items-center gap-4" style="border-top-color:${color};">
-        ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full max-w-md aspect-video object-cover bg-black">` : ""}
-        <audio controls class="w-full" src="${esc(mediaUrl)}"></audio>
-      </div>
-    `;
+    wrapper.innerHTML = `<div class="w-full bg-[#141414] border border-[#2e2e2e] border-t-4 p-6 sm:p-8 flex flex-col items-center gap-4" style="border-top-color:${color};">${isFilled(show.image) && isSafeHttpUrl(show.image) ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full max-w-md aspect-video object-cover bg-black">` : ""}<audio controls class="w-full" src="${esc(mediaUrl)}"></audio></div>`;
     return;
   }
-
   const parsed = normalizeMediaUrl(mediaUrl, { autoplay: false });
-  if (!parsed) {
-    wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex items-center justify-center p-8 text-sm text-neutral-300">
-        Format vidéo non reconnu.
-      </div>
-    `;
-    return;
-  }
-
+  if (!parsed) return;
   if (parsed.type === "hls" || parsed.type === "video") {
-    wrapper.innerHTML = `
-      <div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
-        <video id="replay-video-player" controls playsinline class="w-full aspect-video bg-black" ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `poster="${esc(show.image)}"` : ""}></video>
-      </div>
-    `;
+    wrapper.innerHTML = `<div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};"><video id="replay-video-player" controls playsinline class="w-full aspect-video bg-black" ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `poster="${esc(show.image)}"` : ""}></video></div>`;
     const videoEl = document.getElementById("replay-video-player");
     if (videoEl) {
-      if (parsed.type === "hls") {
-        attachHlsStream(videoEl, parsed.src, false);
-      } else {
-        videoEl.src = parsed.src;
-      }
+      if (parsed.type === "hls") attachHlsStream(videoEl, parsed.src, false);
+      else videoEl.src = parsed.src;
     }
     return;
   }
-
-  wrapper.innerHTML = `
-    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
-      <iframe src="${esc(parsed.src)}" title="${esc(show.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-    </div>
-  `;
+  wrapper.innerHTML = `<div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};"><iframe src="${esc(parsed.src)}" title="${esc(show.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`;
 }
 
 function renderEpisodeNav(episodes, currentShow) {
@@ -762,27 +568,14 @@ function renderEpisodeNav(episodes, currentShow) {
   const prevBtn = document.getElementById("prev-episode-btn");
   const nextBtn = document.getElementById("next-episode-btn");
   if (!nav || !prevBtn || !nextBtn || episodes.length < 2) return;
-
   const idx = episodes.findIndex(e => String(e.id) === String(currentShow.id));
   if (idx === -1) return;
-
   const prev = idx > 0 ? episodes[idx - 1] : null;
   const next = idx < episodes.length - 1 ? episodes[idx + 1] : null;
-
-  if (prev) {
-    prevBtn.href = `watch.html?id=${encodeURIComponent(prev.id)}`;
-    prevBtn.classList.remove("opacity-40", "pointer-events-none");
-  } else {
-    prevBtn.classList.add("opacity-40", "pointer-events-none");
-  }
-
-  if (next) {
-    nextBtn.href = `watch.html?id=${encodeURIComponent(next.id)}`;
-    nextBtn.classList.remove("opacity-40", "pointer-events-none");
-  } else {
-    nextBtn.classList.add("opacity-40", "pointer-events-none");
-  }
-
+  if (prev) { prevBtn.href = `watch.html?id=${encodeURIComponent(prev.id)}`; prevBtn.classList.remove("opacity-40", "pointer-events-none"); }
+  else prevBtn.classList.add("opacity-40", "pointer-events-none");
+  if (next) { nextBtn.href = `watch.html?id=${encodeURIComponent(next.id)}`; nextBtn.classList.remove("opacity-40", "pointer-events-none"); }
+  else nextBtn.classList.add("opacity-40", "pointer-events-none");
   nav.classList.remove("hidden");
   nav.classList.add("flex");
 }
@@ -791,25 +584,18 @@ function renderUpNext(episodes, currentShow, broadcaster, podcast) {
   const upnext = document.getElementById("upnext");
   const list = document.getElementById("upnext-list");
   if (!upnext || !list || episodes.length < 2) return;
-
   const idx = episodes.findIndex(e => String(e.id) === String(currentShow.id));
   const nextItems = episodes.slice(idx + 1, idx + 4);
   if (!nextItems.length) return;
-
   const col = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
   list.innerHTML = "";
-
   nextItems.forEach(ep => {
     const a = document.createElement("a");
     a.href = `watch.html?id=${encodeURIComponent(ep.id)}`;
     a.className = "flex items-center gap-3 p-2.5 bg-[#1f1f1f] hover:bg-[#262626] border-l-4 transition-colors group";
     a.style.borderLeftColor = col;
-
     a.innerHTML = `
-      ${isFilled(ep.image) && isSafeHttpUrl(ep.image)
-        ? `<img src="${esc(ep.image)}" alt="" class="w-20 aspect-video object-cover bg-black flex-shrink-0">`
-        : `<div class="w-20 aspect-video bg-black flex items-center justify-center flex-shrink-0 text-neutral-500"><i data-lucide="${podcast ? "headphones" : "play"}" width="14" height="14"></i></div>`
-      }
+      ${isFilled(ep.image) && isSafeHttpUrl(ep.image) ? `<img src="${esc(ep.image)}" alt="" class="w-20 aspect-video object-cover bg-black flex-shrink-0">` : `<div class="w-20 aspect-video bg-black flex items-center justify-center flex-shrink-0 text-neutral-500"><i data-lucide="${podcast ? "headphones" : "play"}" width="14" height="14"></i></div>`}
       <div class="min-w-0 flex-1">
         <p class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">${esc(episodeLabel(ep))}</p>
         <p class="text-xs font-bold text-white line-clamp-2 group-hover:underline underline-offset-4 mt-0.5">${esc(episodeTitle(ep))}</p>
@@ -817,7 +603,6 @@ function renderUpNext(episodes, currentShow, broadcaster, podcast) {
     `;
     list.appendChild(a);
   });
-
   upnext.classList.remove("hidden");
 }
 
@@ -825,10 +610,7 @@ function renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast) {
   const section = document.getElementById("episodes-section");
   const tabs = document.getElementById("season-tabs");
   const grid = document.getElementById("episodes-grid");
-  if (!section || !tabs || !grid || episodes.length < 2) {
-    if (section) section.classList.add("hidden");
-    return;
-  }
+  if (!section || !tabs || !grid || episodes.length < 2) { if (section) section.classList.add("hidden"); return; }
 
   const col = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
   const seasonsMap = new Map();
@@ -837,7 +619,6 @@ function renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast) {
     if (!seasonsMap.has(s)) seasonsMap.set(s, []);
     seasonsMap.get(s).push(ep);
   });
-
   const seasonNums = Array.from(seasonsMap.keys()).sort((a, b) => a - b);
   let activeSeason = numOr(currentShow.saison, seasonNums[0]);
 
@@ -846,32 +627,19 @@ function renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast) {
     Array.from(tabs.children).forEach(btn => {
       const isAct = Number(btn.dataset.season) === sNum;
       btn.setAttribute("aria-selected", isAct ? "true" : "false");
-      btn.className = `pb-4 text-xs font-bold uppercase tracking-wider border-b-4 transition-colors whitespace-nowrap ${
-        isAct ? "border-black text-black" : "border-transparent text-[#525252] hover:text-black"
-      }`;
+      btn.className = `pb-4 text-xs font-bold uppercase tracking-wider border-b-4 transition-colors whitespace-nowrap ${isAct ? "border-black text-black" : "border-transparent text-[#525252] hover:text-black"}`;
     });
-
     grid.innerHTML = "";
     (seasonsMap.get(sNum) || []).forEach(ep => {
       const isCurrent = String(ep.id) === String(currentShow.id);
       const card = document.createElement("article");
       card.className = `bbc-show-card${isCurrent ? " ring-2 ring-black" : ""}`;
       card.style.setProperty("--channel-color", col);
-
       card.innerHTML = `
-        ${isFilled(ep.image) && isSafeHttpUrl(ep.image) ? `
-          <a href="watch.html?id=${encodeURIComponent(ep.id)}" class="bbc-show-thumb">
-            <img src="${esc(ep.image)}" alt="${esc(episodeTitle(ep))}" loading="lazy">
-            <span class="bbc-show-play-tag" aria-hidden="true">
-              <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
-            </span>
-          </a>
-        ` : ""}
+        ${isFilled(ep.image) && isSafeHttpUrl(ep.image) ? `<a href="watch.html?id=${encodeURIComponent(ep.id)}" class="bbc-show-thumb"><img src="${esc(ep.image)}" alt="${esc(episodeTitle(ep))}" loading="lazy"><span class="bbc-show-play-tag" aria-hidden="true"><i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i></span></a>` : ""}
         <div class="p-4 flex flex-col gap-1">
           <p class="text-[11px] font-bold uppercase tracking-wider text-[#525252]">${esc(episodeLabel(ep))}${isCurrent ? " · Lecture en cours" : ""}</p>
-          <h3 class="bbc-show-title text-base font-bold text-black leading-snug">
-            <a href="watch.html?id=${encodeURIComponent(ep.id)}">${esc(episodeTitle(ep))}</a>
-          </h3>
+          <h3 class="bbc-show-title text-base font-bold text-black leading-snug"><a href="watch.html?id=${encodeURIComponent(ep.id)}">${esc(episodeTitle(ep))}</a></h3>
         </div>
       `;
       grid.appendChild(card);
@@ -889,7 +657,6 @@ function renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast) {
     btn.addEventListener("click", () => drawSeason(sNum));
     tabs.appendChild(btn);
   });
-
   drawSeason(activeSeason);
 }
 
@@ -897,20 +664,12 @@ function renderChannelShows(broadcaster, shows, diffusions, currentShow) {
   const section = document.getElementById("channel-shows-section");
   const grid = document.getElementById("channel-shows-grid");
   const titleSpan = document.querySelector("#channel-shows-title span span");
-  if (!section || !grid || !broadcaster) {
-    if (section) section.classList.add("hidden");
-    return;
-  }
-
+  if (!section || !grid || !broadcaster) { if (section) section.classList.add("hidden"); return; }
   if (titleSpan) titleSpan.textContent = `Autres programmes sur ${broadcaster.nom}`;
 
   const chShows = shows.filter(s => String(s.diffusion_id ?? "").trim() === String(broadcaster.id).trim());
   const unique = buildUniqueSeriesList(chShows).filter(s => !currentShow || seriesKey(s) !== seriesKey(currentShow));
-
-  if (!unique.length) {
-    section.classList.add("hidden");
-    return;
-  }
+  if (!unique.length) { section.classList.add("hidden"); return; }
 
   const col = getChannelColor(broadcaster.nom, broadcaster.role);
   grid.innerHTML = "";
@@ -920,20 +679,10 @@ function renderChannelShows(broadcaster, shows, diffusions, currentShow) {
     card.style.setProperty("--channel-color", col);
     const hasImg = isFilled(show.image) && isSafeHttpUrl(show.image);
     const studioName = isFilled(show.production) ? String(show.production).trim() : "";
-
     card.innerHTML = `
-      ${hasImg ? `
-        <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
-          <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy">
-          <span class="bbc-show-play-tag" aria-hidden="true">
-            <i data-lucide="play" width="15" height="15"></i>
-          </span>
-        </a>
-      ` : ""}
+      ${hasImg ? `<a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb"><img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy"><span class="bbc-show-play-tag" aria-hidden="true"><i data-lucide="play" width="15" height="15"></i></span></a>` : ""}
       <div class="p-5 flex flex-col flex-1 gap-1.5">
-        <h3 class="bbc-show-title text-lg font-bold text-black leading-snug">
-          <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
-        </h3>
+        <h3 class="bbc-show-title text-lg font-bold text-black leading-snug"><a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a></h3>
         <p class="text-sm text-[#262626]">${esc(studioName ? `${broadcaster.nom} - ${studioName}` : broadcaster.nom)}</p>
         <p class="text-xs text-[#525252] line-clamp-2 mt-1">${esc(show.description || "Aucune description disponible.")}</p>
       </div>
