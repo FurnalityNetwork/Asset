@@ -1,8 +1,10 @@
 /* ==========================================================================
-   ZAPPING BY FURNALITY — Architecture BBC iPlayer & Éditoriale
+   ZAPPING BY FURNALITY — Feuille unifiée (v9)
+   Architecture BBC iPlayer & éditoriale — sans <style> inline
    ========================================================================== */
 
 :root {
+  /* Socle Zapping */
   --bbc-red: #c8102e;
   --bbc-canvas: #f8f8f8;
   --bbc-surface: #ffffff;
@@ -11,6 +13,19 @@
   --bbc-dark-btn: #262626;
   --bbc-border: #e2e2e2;
   --bbc-dark-border: #2e2e2e;
+
+  /* Identités couleurs des chaînes & pôles (synchronisées avec home.js) */
+  --cos-primary: #0055FF;
+  --sos-primary: #FF1D25;
+  --sgfr-primary: #10D050;
+  --saz-primary: #7F00FF;
+  --aom-primary: #FBC531;
+  --td-primary: #FF6600;
+  --c7-primary: #FF007F;
+  --c8-primary: #5856D6;
+  --obf-primary: #944613;
+  --rdo-indigo: #5a189a;
+  --cyan: #0edfeb;
 }
 
 .no-scrollbar {
@@ -20,40 +35,72 @@
   display: none;
 }
 
-/* --- Couleurs des pôles sur le bandeau principal --- */
+/* --- Animation du trait sur le bandeau principal --- */
 header .service-nav-link {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   height: 100%;
-  border-top: 0 !important;
-  border-bottom: 4px solid transparent !important;
+  border-bottom: 0 !important;
   box-shadow: none !important;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  transition: color 0.15s ease;
 }
 
-header .service-nav-link::before,
-header .service-nav-link::after {
+header .service-nav-link::before {
   content: none !important;
   display: none !important;
 }
 
-header .service-nav-link.accent-furnality { --nav-accent: #c8102e; }
-header .service-nav-link.accent-tv        { --nav-accent: var(--cos-primary, #0055ff); }
-header .service-nav-link.accent-radio     { --nav-accent: var(--rdo-indigo, #5a189a); }
-header .service-nav-link.accent-news      { --nav-accent: var(--sos-primary, #ff1d25); }
-header .service-nav-link.accent-obc       { --nav-accent: #000000; }
-header .service-nav-link.accent-cran      { --nav-accent: var(--cyan, #0edfeb); }
+header .service-nav-link::after {
+  content: '' !important;
+  display: block !important;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background-color: var(--nav-accent, #000000);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(0.75, 0, 0.15, 1);
+  pointer-events: none;
+}
 
-header .service-nav-link:hover,
-header .service-nav-link:focus-visible,
-header .service-nav-link[aria-current="page"] {
-  border-bottom-color: var(--nav-accent, #000000) !important;
+header .service-nav-link:hover::after,
+header .service-nav-link:focus-visible::after,
+header .service-nav-link[aria-current="page"]::after {
+  transform: scaleX(1);
+}
+
+/* --- Accents pôles (desktop + mobile) --- */
+header .service-nav-link.accent-furnality,
+#mobile-menu .mobile-nav-link.accent-furnality { --nav-accent: #c8102e; }
+header .service-nav-link.accent-tv,
+#mobile-menu .mobile-nav-link.accent-tv        { --nav-accent: var(--cos-primary, #0055ff); }
+header .service-nav-link.accent-radio,
+#mobile-menu .mobile-nav-link.accent-radio     { --nav-accent: var(--rdo-indigo, #5a189a); }
+header .service-nav-link.accent-news,
+#mobile-menu .mobile-nav-link.accent-news      { --nav-accent: var(--sos-primary, #ff1d25); }
+header .service-nav-link.accent-obc,
+#mobile-menu .mobile-nav-link.accent-obc       { --nav-accent: #000000; }
+header .service-nav-link.accent-cran,
+#mobile-menu .mobile-nav-link.accent-cran      { --nav-accent: var(--cyan, #0edfeb); }
+
+#mobile-menu .mobile-nav-link {
+  border-left: 4px solid transparent;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+#mobile-menu .mobile-nav-link:hover,
+#mobile-menu .mobile-nav-link:focus-visible,
+#mobile-menu .mobile-nav-link[aria-current="page"] {
+  border-left-color: var(--nav-accent, #000000);
 }
 
 /* --- Sous-bandeau Zapping --- */
 .zapping-subnav-link {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: 100%;
@@ -61,20 +108,63 @@ header .service-nav-link[aria-current="page"] {
   font-weight: 700;
   color: #525252;
   white-space: nowrap;
-  border-bottom: 3px solid transparent;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  border-bottom: 0 !important;
+  transition: color 0.15s ease;
 }
 
-.zapping-subnav-link:hover {
+.zapping-subnav-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background-color: var(--bbc-red);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 200ms cubic-bezier(0.75, 0, 0.15, 1);
+  pointer-events: none;
+}
+
+.zapping-subnav-link:hover,
+.zapping-subnav-link:focus-visible {
   color: #000000;
+}
+
+.zapping-subnav-link:hover::after,
+.zapping-subnav-link:focus-visible::after,
+.zapping-subnav-link.active::after {
+  transform: scaleX(1);
 }
 
 .zapping-subnav-link.active {
   color: #000000;
-  border-bottom-color: var(--bbc-red);
 }
 
-/* --- Carrousel Hero À la une (BBC iPlayer) --- */
+/* --- En-têtes de section style BBC (chevron intégré) --- */
+.section-heading-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.section-heading-link:hover span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+a.section-heading-link svg {
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+a.section-heading-link:hover svg {
+  transform: translateX(3px);
+}
+
+/* --- Carrousel Hero À la une --- */
 #featured-slider {
   display: flex;
   overflow-x: auto;
@@ -121,6 +211,7 @@ header .service-nav-link[aria-current="page"] {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
   transition: transform 0.5s ease;
 }
 
@@ -128,20 +219,122 @@ header .service-nav-link[aria-current="page"] {
   transform: scale(1.03);
 }
 
-/* --- Cartes Antennes En Direct (épurées, logo seul) --- */
+/* --- Pastille de direct & badges statut --- */
+.zapping-live-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  background-color: #ffffff;
+  animation: zapping-pulse 1.6s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.zapping-live-dot--red {
+  background-color: var(--bbc-red);
+}
+
+@keyframes zapping-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zapping-live-dot {
+    animation: none;
+  }
+  .bbc-hero-media > img,
+  .bbc-show-thumb > img,
+  header .service-nav-link::after,
+  .zapping-subnav-link::after {
+    transition: none;
+  }
+}
+
+.zapping-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
+.zapping-badge--live {
+  background-color: var(--bbc-red);
+  color: #ffffff;
+}
+
+.zapping-badge--bonus {
+  background-color: #262626;
+  color: #ffffff;
+}
+
+.zapping-badge--radio {
+  background-color: var(--rdo-indigo);
+  color: #ffffff;
+}
+
+.zapping-badge--offline {
+  background-color: #e5e5e5;
+  color: #525252;
+}
+
+.zapping-badge--offline-dark {
+  background-color: #262626;
+  color: #d4d4d4;
+}
+
+/* --- Cartes Antennes rapides (Accueil & Autres chaînes) --- */
 .bbc-channel-card {
+  position: relative;
   background-color: var(--bbc-surface);
   border-top: 4px solid var(--channel-color, #000000);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 7rem;
-  padding: 1.5rem;
-  transition: background-color 0.15s ease, transform 0.15s ease;
+  gap: 0.6rem;
+  min-height: 7.25rem;
+  padding: 1.25rem 1rem;
+  text-align: center;
+  transition: background-color 0.15s ease;
 }
 
 a.bbc-channel-card:hover {
   background-color: #f0f0f0;
+}
+
+/* --- Cartes Annuaire complet des chaînes (chaines.html) --- */
+.zapping-dir-card {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bbc-surface);
+  border-top: 4px solid var(--channel-color, #000000);
+  height: 100%;
+  transition: background-color 0.15s ease;
+}
+
+.zapping-dir-card:hover {
+  background-color: #f3f3f3;
+}
+
+.zapping-dir-logo {
+  height: 5.5rem;
+  background-color: #ffffff;
+  border-bottom: 1px solid var(--bbc-border);
+  padding: 1rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zapping-dir-logo img {
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
 }
 
 /* --- Rails horizontaux par chaîne --- */
@@ -226,7 +419,26 @@ a.bbc-channel-card:hover {
   text-underline-offset: 4px;
 }
 
-/* --- Boutons page Watch --- */
+/* --- Métadonnées Watch --- */
+.meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.meta-sep {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  background-color: currentColor;
+  opacity: 0.6;
+}
+
+/* --- Boutons page Watch & Chaînes --- */
 .watch-bbc-btn {
   display: inline-flex;
   align-items: center;
@@ -243,4 +455,20 @@ a.bbc-channel-card:hover {
 .watch-bbc-btn:hover {
   background-color: #ffffff;
   color: #000000;
+}
+
+/* --- États vides & erreurs --- */
+.zapping-state-box {
+  background-color: var(--bbc-canvas);
+  border: 1px solid var(--bbc-border);
+  border-top: 4px solid #000000;
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+}
+
+.zapping-state-box--dark {
+  background-color: var(--bbc-dark-card);
+  border: 1px solid var(--bbc-dark-border);
+  border-top: 4px solid var(--bbc-red);
+  color: #ffffff;
 }
