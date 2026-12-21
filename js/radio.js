@@ -21,13 +21,16 @@
     rad: { key: "rad", label: "Furnality Radio", long: "Furnality Radio", accent: "#5a189a" },
     rff: { key: "rff", label: "RFF", long: "Radio Francophones de Furnality", accent: "#004dff" }
   };
-  const KINDS = ["stations", "podcasts", "episodes", "schedule"];
+  const KINDS = ["stations", "podcasts", "episodes", "schedule", "content"];
 
+  // Le Worker expose les modules « radio » (rad_*) et « rff » (rff_*).
+  const WORKER_MODULE = { rad: "radio", rff: "rff" };
   const tableRoutes = (net, kind) => [
-    `/api/radio/${net}_${kind}`,
+    `/api/${WORKER_MODULE[net]}/${kind}`,
+    `/${WORKER_MODULE[net]}/${kind}`,
     `/api/${net}_${kind}`,
-    `/radio/${net}_${kind}`,
-    `/api/radio/${net}/${kind}`
+    `/api/radio/${net}_${kind}`,
+    `/radio/${net}_${kind}`
   ];
 
   /* ---------- utilitaires ---------- */
@@ -150,7 +153,27 @@
     };
   }
 
-  const NORMALIZERS = { stations: normalizeStation, podcasts: normalizePodcast, episodes: normalizeEpisode, schedule: normalizeSchedule };
+  /* Blocs de contenu libres (rad_content / rff_content) : bannières, textes, alertes */
+  function normalizeContent(r, net) {
+    const slot = String(pickFirst(r, ["slot", "position", "emplacement"]) ?? "top").trim().toLowerCase();
+    return {
+      net,
+      pages: String(pickFirst(r, ["page", "pages"]) ?? "*").toLowerCase().split(/[,;\s]+/).filter(Boolean),
+      slot: ["bottom", "bas", "footer"].includes(slot) ? "bottom" : "top",
+      type: String(pickFirst(r, ["type", "kind", "style"]) ?? "text").trim().toLowerCase(),
+      title: pickFirst(r, ["title", "titre"]) ?? "",
+      body: pickFirst(r, ["body", "content", "contenu", "text", "texte", "description"]) ?? "",
+      image: pickFirst(r, ["image_url", "image", "cover_url", "poster_url"]) ?? "",
+      linkUrl: pickFirst(r, ["link_url", "url", "lien", "href"]) ?? "",
+      linkLabel: pickFirst(r, ["link_label", "button_label", "label", "bouton"]) ?? "",
+      accent: hexOr(pickFirst(r, ["accent_color", "color", "couleur"]), NETWORKS[net].accent),
+      order: numOr(pickFirst(r, ["display_order", "ordre", "position_order", "sort_order"]), 9999),
+      startAt: toTs(pickFirst(r, ["start_at", "starts_at", "date_debut", "visible_from"])),
+      endAt: toTs(pickFirst(r, ["end_at", "ends_at", "date_fin", "visible_until"]))
+    };
+  }
+
+  const NORMALIZERS = { stations: normalizeStation, podcasts: normalizePodcast, episodes: normalizeEpisode, schedule: normalizeSchedule, content: normalizeContent };
 
   async function loadRadioData() {
     const workerUrl = typeof CLOUDFLARE_WORKER_URL !== "undefined" ? CLOUDFLARE_WORKER_URL : DEFAULT_WORKER_URL;
@@ -170,7 +193,7 @@
   }
 
   function buildData(results, demo) {
-    const data = { stations: [], podcasts: [], episodes: [], schedule: [], demo };
+    const data = { stations: [], podcasts: [], episodes: [], schedule: [], content: [], demo };
     results.forEach(({ net, kind, rows }) => {
       (rows || []).forEach(raw => {
         if (!isPublished(raw)) return;
@@ -181,6 +204,7 @@
     data.stations.sort((a, b) => (a.net === b.net ? 0 : a.net === "rad" ? -1 : 1) || a.order - b.order || a.name.localeCompare(b.name, "fr"));
     data.podcasts.sort((a, b) => Number(b.featured) - Number(a.featured) || a.order - b.order || a.title.localeCompare(b.title, "fr"));
     data.episodes.sort((a, b) => (toTs(b.date) || 0) - (toTs(a.date) || 0));
+    data.content.sort((a, b) => a.order - b.order);
     data.stationByKey = new Map(data.stations.map(s => [s.key, s]));
     data.podcastByKey = new Map(data.podcasts.map(p => [p.key, p]));
     data.episodeByKey = new Map(data.episodes.map(e => [e.key, e]));
@@ -214,6 +238,9 @@
     out.push({ net: "rff", kind: "podcasts", rows: [
       { id: 1, station_id: 1, title: "Carnets de Repérage", category: "Culture", description: "Récits de tournage, lieux insolites et archives.", cover_url: img("pod3") },
       { id: 2, station_id: 2, title: "Atelier Typo & Grille", category: "Design", description: "Construire une identité lisible sur écran et sur mobile.", cover_url: img("pod4") }
+    ] });
+    out.push({ net: "rad", kind: "content", rows: [
+      { page: "home", slot: "top", type: "alert", title: "Bienvenue sur Furnality Radio", body: "Ce bloc s'édite depuis la table rad_content." }
     ] });
     const d = n => new Date(Date.now() - n * 86400000).toISOString();
     out.push({ net: "rad", kind: "episodes", rows: [
@@ -898,6 +925,56 @@
     if (location.hash) { const t = document.getElementById(location.hash.slice(1)); if (t) t.scrollIntoView(); }
   }
 
+  /* ----- Blocs de contenu éditables (rad_content / rff_content) ----- */
+  const PAGE_ALIASES = { home: ["home", "index", "accueil"], direct: ["direct"], podcasts: ["podcasts", "podcast"], stations: ["stations", "station"], programme: ["programme", "programmes", "emission"] };
+
+  function bodyHTML(text) {
+    return String(text || "").split(/\n{2,}/).map(p => p.trim()).filter(Boolean)
+      .map(p => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+  }
+
+  function blockHTML(b) {
+    const link = safeUrl(b.linkUrl);
+    const label = b.linkLabel || "En savoir plus";
+    const external = /^https?:\/\//i.test(link) && link.indexOf(location.host) === -1;
+    const linkAttrs = external ? ' target="_blank" rel="noopener noreferrer"' : "";
+    const img = safeUrl(b.image);
+
+    if (b.type === "alert" || b.type === "info") {
+      return `<div class="bg-white border border-[#e2e2e2] border-l-4 px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2" style="border-left-color:${esc(b.accent)}" role="note">
+        <div class="text-sm min-w-0 flex-1">${b.title ? `<strong class="block">${esc(b.title)}</strong>` : ""}<div class="text-[#525252] grid gap-1">${bodyHTML(b.body)}</div></div>
+        ${link ? `<a href="${esc(link)}"${linkAttrs} class="rdo-section-link">${esc(label)}</a>` : ""}
+      </div>`;
+    }
+    if (b.type === "banner" || b.type === "promo" || b.type === "bandeau") {
+      return `<section class="bg-black text-white rdo-on-dark border-t-4 grid ${img ? "md:grid-cols-2" : ""}" style="border-color:${esc(b.accent)}">
+        <div class="p-6 sm:p-8 flex flex-col gap-3 justify-center">
+          ${b.title ? `<h2 class="text-2xl font-bold leading-tight">${esc(b.title)}</h2>` : ""}
+          <div class="text-sm text-neutral-300 grid gap-2">${bodyHTML(b.body)}</div>
+          ${link ? `<div class="pt-2"><a href="${esc(link)}"${linkAttrs} class="rdo-btn-play is-light">${esc(label)}</a></div>` : ""}
+        </div>
+        ${img ? `<div class="aspect-video md:aspect-auto md:min-h-[240px] bg-[#141414] overflow-hidden">${coverHTML(img)}</div>` : ""}
+      </section>`;
+    }
+    // text (défaut)
+    return `<section class="rdo-card p-6" style="--card-accent:${esc(b.accent)}">
+      ${b.title ? `<h2 class="text-xl font-bold mb-2">${esc(b.title)}</h2>` : ""}
+      <div class="text-sm text-[#262626] grid gap-2">${bodyHTML(b.body)}</div>
+      ${link ? `<div class="pt-3"><a href="${esc(link)}"${linkAttrs} class="rdo-section-link">${esc(label)}</a></div>` : ""}
+    </section>`;
+  }
+
+  function blocksHTML(page, slot) {
+    const now = Date.now();
+    const names = PAGE_ALIASES[page] || [page];
+    const list = DATA.content.filter(b => b.slot === slot
+      && b.pages.some(p => ["*", "all", "tous", "toutes"].includes(p) || names.includes(p))
+      && (isNaN(b.startAt) || b.startAt <= now) && (isNaN(b.endAt) || now < b.endAt)
+      && (b.title || b.body || b.image));
+    if (!list.length) return "";
+    return `<div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-10 ${slot === "top" ? "pt-6" : "pb-10"} grid gap-4" data-rdo-blocks="${slot}">${list.map(blockHTML).join("")}</div>`;
+  }
+
   const PAGES = { home: renderHome, direct: renderDirect, podcasts: renderPodcasts, programme: renderProgramme, stations: renderStations };
 
   /* ======================================================================
@@ -922,6 +999,9 @@
     const page = document.body.dataset.radioPage;
     const y = window.scrollY;
     (PAGES[page] || renderHome)();
+    const top = blocksHTML(page, "top"), bottom = blocksHTML(page, "bottom");
+    if (top) root().insertAdjacentHTML("afterbegin", top);
+    if (bottom) root().insertAdjacentHTML("beforeend", bottom);
     refreshIcons();
     syncPlayerUI();
     if (keepScroll) window.scrollTo(0, y);
