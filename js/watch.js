@@ -1,13 +1,14 @@
 /* ==========================================================================
    ZAPPING BY FURNALITY — Lecteur Watch (v10)
    Modes supportés :
-     - ?live=auto (ou sans paramètre) : lance la 1re antenne active en direct
+     - ?live=auto (ou sans paramètre) : lance la 1re antenne TV active
      - ?live=<diffusion_id>           : direct de la chaîne demandée
-     - ?id=<show_id>                  : replay vidéo / podcast audio
-   Règles métier :
-     - Chaînes ARCHIVE / ARCHIVED masquées / bloquées
-     - Chaînes BONUS affichées (jouables en direct si stream_url renseigné)
-     - Radio toujours en Violet Indigo (#5a189a / --rdo-indigo)
+     - ?id=<show_id>                  : replay vidéo
+   Règles :
+     - Chaînes ARCHIVE / ARCHIVED et Radios masquées / bloquées
+     - Chaînes BONUS affichées (jouables si stream_url renseigné)
+     - Icône (icns_url) sur fond de couleur partout (plus de fond blanc)
+     - Aucune indication « En direct » / « Hors antenne »
    ========================================================================== */
 
 const CHANNEL_COLOR_VARS = {
@@ -121,6 +122,17 @@ function isSafeHttpUrl(url) {
   }
 }
 
+function getChannelIcon(channel) {
+  if (!channel) return "";
+  if (isFilled(channel.icns_url) && isSafeHttpUrl(channel.icns_url)) {
+    return String(channel.icns_url).trim();
+  }
+  if (isFilled(channel.logo) && isSafeHttpUrl(channel.logo)) {
+    return String(channel.logo).trim();
+  }
+  return "";
+}
+
 function normalizeStatus(item) {
   return String(item && item.status !== undefined ? item.status : "").trim().toUpperCase();
 }
@@ -139,7 +151,7 @@ function isBonusChannel(channel) {
 }
 
 function isLivePlayable(channel) {
-  if (!channel || isArchivedChannel(channel)) return false;
+  if (!channel || isArchivedChannel(channel) || isRadioChannel(channel)) return false;
   const s = normalizeStatus(channel);
   return (s === "TRUE" || s === "BONUS") && isFilled(channel.stream_url) && isSafeHttpUrl(channel.stream_url);
 }
@@ -340,10 +352,6 @@ function initCopyButton() {
   });
 }
 
-// ============================================================================
-// INITIALISATION
-// ============================================================================
-
 document.addEventListener("DOMContentLoaded", () => {
   initCopyButton();
   initWatchPage();
@@ -372,346 +380,203 @@ async function initWatchPage() {
     const rawDiffusions = await resDiff.json();
     const rawShows = await resShows.json();
 
-    const archivedIds = new Set(
-      rawDiffusions.filter(d => isArchivedChannel(d)).map(d => String(d.id).trim())
+    const hiddenIds = new Set(
+      rawDiffusions
+        .filter(d => isArchivedChannel(d) || isRadioChannel(d))
+        .map(d => String(d.id).trim())
     );
-    const diffusions = rawDiffusions.filter(d => !isArchivedChannel(d));
+    const diffusions = rawDiffusions.filter(d => !isArchivedChannel(d) && !isRadioChannel(d));
     const shows = rawShows.filter(s =>
-      !isArchivedStatus(normalizeStatus(s)) && !archivedIds.has(String(s.diffusion_id ?? "").trim())
+      !isArchivedStatus(normalizeStatus(s)) && !hiddenIds.has(String(s.diffusion_id ?? "").trim())
     );
 
-    // --- MODE DIRECT (?live=auto, sans paramètre, ou ?live=<diffusion_id>) ---
     if (isLiveMode) {
       let liveChannel = null;
-
-      if (!rawLiveParam || rawLiveParam.trim().toLowerCase() === "auto") {
-        const activeChannels = diffusions.filter(d => isLivePlayable(d));
-        liveChannel =
-          activeChannels.find(d => !isRadioChannel(d) && !isBonusChannel(d)) ||
-          activeChannels.find(d => isRadioChannel(d) && !isBonusChannel(d)) ||
-          activeChannels[0] ||
-          null;
-
-        if (!liveChannel) {
-          renderNoLiveState(diffusions);
-          refreshIcons();
-          return;
-        }
-
-        try {
-          window.history.replaceState(null, "", `watch.html?live=${encodeURIComponent(liveChannel.id)}`);
-        } catch (e) {}
-      } else {
+      if (rawLiveParam && rawLiveParam !== "auto") {
         const rawMatch = rawDiffusions.find(d => String(d.id).trim() === String(rawLiveParam).trim());
         if (!rawMatch) {
-          renderError("La chaîne demandée est introuvable.");
+          showErrorState("Chaîne introuvable", "Cette antenne n'existe pas ou l'adresse est invalide.");
           return;
         }
-        if (isArchivedChannel(rawMatch)) {
-          renderError("Cette chaîne est archivée et n’est plus diffusée sur Zapping.");
+        if (isArchivedChannel(rawMatch) || isRadioChannel(rawMatch)) {
+          showErrorState("Chaîne indisponible", "Cette antenne n'est pas accessible sur Zapping.");
           return;
         }
         liveChannel = rawMatch;
+      } else {
+        liveChannel = diffusions.find(d => isLivePlayable(d)) || diffusions[0] || null;
       }
 
-      const channelColor = getChannelColor(liveChannel.nom, liveChannel.role);
-      const main = document.getElementById("main-content");
-      if (main) main.style.setProperty("--channel-color", channelColor);
+      if (!liveChannel) {
+        showErrorState("Aucune chaîne disponible", "Aucune chaîne TV n'est disponible pour le moment.");
+        return;
+      }
 
-      const isActive = isLivePlayable(liveChannel);
-
-      renderLiveMetadata(liveChannel, channelColor, isActive);
-      renderLivePlayer(liveChannel, isActive);
-
-      const episodesSection = document.getElementById("episodes-section");
-      if (episodesSection) episodesSection.style.display = "none";
-
+      renderLiveMetadata(liveChannel);
+      renderLivePlayer(liveChannel);
       renderOtherLiveChannels(liveChannel, diffusions);
-      renderLiveChannelCatalog(liveChannel, shows);
-
-      refreshIcons();
-      return;
-    }
-
-    // --- MODE REPLAY / PODCAST (?id=<show_id>) ---
-    const currentShow = shows.find(s => String(s.id) === String(showId));
-    if (!currentShow) {
-      renderError("Le programme demandé est introuvable ou n’est plus disponible.");
-      return;
-    }
-
-    recordWatched(currentShow.id);
-
-    const broadcaster = findBroadcaster(diffusions, currentShow);
-    const podcast = isPodcastShow(currentShow, broadcaster);
-    const channelColor = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
-    const main = document.getElementById("main-content");
-    if (main) main.style.setProperty("--channel-color", channelColor);
-
-    renderMetadata(currentShow, broadcaster, channelColor);
-
-    if (podcast) {
-      renderAudioPlayer(currentShow);
+      renderChannelShows(liveChannel, shows, diffusions, null);
+      const epSec = document.getElementById("episodes-section");
+      if (epSec) epSec.classList.add("hidden");
     } else {
-      renderVideoPlayer(currentShow);
-    }
+      const currentShow = shows.find(s => String(s.id).trim() === String(showId).trim());
+      if (!currentShow) {
+        showErrorState("Programme introuvable", "L'épisode demandé n'est plus disponible ou n'existe pas.");
+        return;
+      }
 
-    renderEpisodes(currentShow, shows, podcast, channelColor);
-    renderChannelShows(currentShow, shows, broadcaster);
+      recordWatched(currentShow.id);
+      const broadcaster = findBroadcaster(diffusions, currentShow);
+      const podcast = isPodcastShow(currentShow, broadcaster);
+
+      renderMetadata(currentShow, broadcaster, podcast);
+      renderPlayer(currentShow, broadcaster, podcast);
+
+      const episodes = shows
+        .filter(s => seriesKey(s) === seriesKey(currentShow))
+        .sort(compareShowOrder);
+
+      renderEpisodeNav(episodes, currentShow);
+      renderUpNext(episodes, currentShow, broadcaster, podcast);
+      renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast);
+      renderChannelShows(broadcaster, shows, diffusions, currentShow);
+    }
 
     refreshIcons();
   } catch (err) {
-    console.error("Erreur d'initialisation de la page watch :", err);
-    renderError("Une erreur est survenue lors du chargement de la ressource.");
+    console.error("Erreur Watch :", err);
+    showErrorState("Erreur de chargement", "Impossible de joindre les serveurs Zapping.");
+    refreshIcons();
   }
 }
 
-// ============================================================================
-// RENDU DU DIRECT (?live=auto | ?live=<id>)
-// ============================================================================
-
-function renderNoLiveState(diffusions) {
+function showErrorState(title, message) {
   const wrapper = document.getElementById("player-wrapper");
   if (wrapper) {
     wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border-t-4 border-[#c8102e] flex flex-col items-center justify-center gap-4 text-center p-8">
-        <i data-lucide="radio" width="36" height="36" class="text-neutral-400"></i>
-        <p class="text-base font-bold text-white">Aucune antenne n’est actuellement en direct.</p>
-        <p class="text-xs text-neutral-400 max-w-md">
-          Consultez l’annuaire des chaînes ou explorez le catalogue à la demande en attendant la prochaine prise d’antenne.
-        </p>
-        <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
-          <a href="chaines.html" class="px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] hover:text-white transition-colors">
-            Voir les chaînes
-          </a>
-          <a href="catalogue.html" class="watch-bbc-btn text-xs">
-            Ouvrir le catalogue
-          </a>
-        </div>
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 border-[#c8102e] flex flex-col items-center justify-center p-8 text-center gap-3">
+        <i data-lucide="alert-circle" width="36" height="36" class="text-[#c8102e]"></i>
+        <h2 class="text-lg font-bold text-white">${esc(title)}</h2>
+        <p class="text-xs text-neutral-300 max-w-md">${esc(message)}</p>
+        <a href="index.html" class="mt-2 inline-block px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] hover:text-white transition-colors">
+          Retour à Zapping
+        </a>
       </div>
     `;
   }
-
-  const title = document.getElementById("media-title");
-  if (title) title.textContent = "Direct hors antenne";
-  document.title = "En direct — Zapping | Furnality";
-
-  ["episodes-section", "channel-shows-section", "episode-nav"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = "none";
-  });
-
-  if (diffusions.length > 0) {
-    const upnext = document.getElementById("upnext");
-    const upnextList = document.getElementById("upnext-list");
-    const heading = document.getElementById("upnext-heading");
-    if (heading) heading.textContent = "Nos chaînes";
-    if (upnext && upnextList) {
-      upnextList.innerHTML = "";
-      diffusions.slice(0, 6).forEach(ch => {
-        const col = getChannelColor(ch.nom, ch.role);
-        const link = document.createElement("a");
-        link.href = `chaines.html?id=${encodeURIComponent(ch.id)}`;
-        link.className = "flex items-center gap-3 group hover:bg-[#1f1f1f] p-2 -mx-2 border-l-4 transition-colors";
-        link.style.borderLeftColor = col;
-        link.innerHTML = `
-          <div class="w-16 h-10 bg-white flex items-center justify-center p-1.5 flex-shrink-0">
-            ${isFilled(ch.logo) && isSafeHttpUrl(ch.logo)
-              ? `<img src="${esc(ch.logo)}" alt="" loading="lazy" class="max-h-full max-w-full object-contain">`
-              : `<span class="text-[10px] font-bold text-black truncate">${esc(ch.nom)}</span>`
-            }
-          </div>
-          <p class="text-sm font-bold text-white truncate group-hover:underline underline-offset-4">${esc(ch.nom)}</p>
-        `;
-        upnextList.appendChild(link);
-      });
-      upnext.classList.remove("hidden");
-    }
-  }
+  const titleEl = document.getElementById("media-title");
+  if (titleEl) titleEl.textContent = title;
+  const descEl = document.getElementById("media-description");
+  if (descEl) descEl.textContent = message;
+  const epSec = document.getElementById("episodes-section");
+  if (epSec) epSec.classList.add("hidden");
+  const chSec = document.getElementById("channel-shows-section");
+  if (chSec) chSec.classList.add("hidden");
+  document.title = `${title} — Zapping | Furnality`;
 }
 
-function renderLiveMetadata(channel, channelColor, isActive) {
+function renderLiveMetadata(channel) {
+  const channelColor = getChannelColor(channel.nom, channel.role);
+  const mainEl = document.getElementById("main-content");
+  if (mainEl) mainEl.style.setProperty("--channel-color", channelColor);
+
+  const panel = document.getElementById("episode-panel");
+  if (panel) panel.style.borderTopColor = channelColor;
+
   const pill = document.getElementById("hero-pill");
-  const livePill = document.getElementById("live-status-pill");
+  setPillStyle(pill, isBonusChannel(channel) ? "Bonus" : "Télévision", channelColor);
+
   const backLink = document.getElementById("watch-back-link");
   const backLabel = document.getElementById("watch-back-label");
-  const mediaTitle = document.getElementById("media-title");
-  const epSubtitle = document.getElementById("episode-subtitle");
-  const mediaDesc = document.getElementById("media-description");
-  const episodeTitleEl = document.getElementById("episode-title");
-  const badgeSeasonEpisode = document.getElementById("badge-season-episode");
-  const metaSep1 = document.getElementById("meta-sep-1");
-  const badgeProduction = document.getElementById("badge-production");
+  if (backLink) backLink.href = "chaines.html";
+  if (backLabel) backLabel.textContent = "Toutes les chaînes";
+
+  document.title = `${channel.nom} — Zapping | Furnality`;
+
+  const titleEl = document.getElementById("media-title");
+  if (titleEl) titleEl.textContent = channel.nom;
+
+  const epTitleEl = document.getElementById("episode-title");
+  if (epTitleEl) epTitleEl.textContent = channel.nom;
+
+  const descEl = document.getElementById("media-description");
+  if (descEl) {
+    descEl.textContent = isFilled(channel.description)
+      ? channel.description
+      : `Antenne ${channel.nom} sur Zapping.`;
+  }
+
+  const badgeEl = document.getElementById("badge-broadcaster");
+  if (badgeEl) {
+    badgeEl.textContent = channel.nom;
+    badgeEl.classList.remove("hidden");
+  }
+
   const logoWrap = document.getElementById("broadcaster-logo-wrap");
   const logoImg = document.getElementById("broadcaster-logo");
-  const badgeBroadcaster = document.getElementById("badge-broadcaster");
-  const channelLink = document.getElementById("channel-catalog-link");
-  const pageCta = document.getElementById("channel-page-cta");
-
-  const radio = isRadioChannel(channel);
-  const bonus = isBonusChannel(channel);
-
-  setPillStyle(pill, channel.nom, channelColor);
-
-  if (livePill) {
-    if (isActive) {
-      livePill.classList.remove("hidden");
-      livePill.classList.add("inline-flex");
-    } else {
-      livePill.classList.add("hidden");
-      livePill.classList.remove("inline-flex");
-    }
-  }
-
-  if (backLink) backLink.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
-  if (backLabel) backLabel.textContent = `Page ${channel.nom}`;
-
-  if (mediaTitle) {
-    mediaTitle.textContent = channel.nom;
-    document.title = `${channel.nom} (Direct) — Zapping | Furnality`;
-  }
-
-  if (epSubtitle) {
-    epSubtitle.textContent = isActive
-      ? (radio ? "Diffusion radio en direct" : "Diffusion télévisée en direct")
-      : (bonus ? "Chaîne bonus — programmes à la demande" : "Antenne actuellement hors diffusion");
-    epSubtitle.classList.remove("hidden");
-  }
-
-  if (mediaDesc) {
-    mediaDesc.textContent = isFilled(channel.description)
-      ? channel.description
-      : `Suivez le flux de ${channel.nom} sur Zapping, en accès libre et sans publicité.`;
-  }
-
-  if (episodeTitleEl) {
-    episodeTitleEl.textContent = `Antenne : ${channel.nom}`;
-  }
-
-  if (badgeSeasonEpisode) {
-    badgeSeasonEpisode.textContent = radio ? "Radio" : "Télévision";
-    badgeSeasonEpisode.classList.remove("hidden");
-  }
-
-  if (metaSep1) metaSep1.classList.remove("hidden");
-
-  if (badgeProduction) {
-    badgeProduction.textContent = bonus
-      ? "Chaîne bonus"
-      : (radio ? "Réseau Radio Furnality" : "Bouquet TV Furnality");
-    badgeProduction.classList.remove("hidden");
-  }
-
-  if (isFilled(channel.logo) && isSafeHttpUrl(channel.logo) && logoImg && logoWrap) {
-    logoImg.src = channel.logo;
+  const iconUrl = getChannelIcon(channel);
+  if (iconUrl && logoWrap && logoImg) {
+    logoWrap.style.backgroundColor = channelColor;
+    logoImg.src = iconUrl;
     logoImg.alt = channel.nom;
     logoWrap.classList.remove("hidden");
-  } else if (badgeBroadcaster) {
-    badgeBroadcaster.textContent = channel.nom;
-    badgeBroadcaster.classList.remove("hidden");
   }
 
-  if (channelLink) {
-    channelLink.textContent = "Page de la chaîne";
-    channelLink.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
-  }
+  const chLink = document.getElementById("channel-catalog-link");
+  if (chLink) chLink.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
 
-  if (pageCta) {
-    pageCta.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
-    pageCta.classList.remove("hidden");
+  const chCta = document.getElementById("channel-page-cta");
+  if (chCta) {
+    chCta.href = `chaines.html?id=${encodeURIComponent(channel.id)}`;
+    chCta.classList.remove("hidden");
   }
 }
 
-function renderLivePlayer(channel, isActive) {
+function renderLivePlayer(channel) {
   const wrapper = document.getElementById("player-wrapper");
   if (!wrapper) return;
+  const color = getChannelColor(channel.nom, channel.role);
 
-  if (!isActive || !isFilled(channel.stream_url)) {
-    const bonus = isBonusChannel(channel);
+  if (!isLivePlayable(channel)) {
     wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex flex-col items-center justify-center gap-3 text-center p-8">
-        <i data-lucide="${bonus ? "sparkles" : "radio"}" width="36" height="36" class="text-neutral-400"></i>
-        <p class="text-sm text-neutral-300 font-bold">
-          ${bonus
-            ? `${esc(channel.nom)} est une chaîne bonus sans flux direct actif.`
-            : `L’antenne ${esc(channel.nom)} est actuellement hors diffusion.`}
-        </p>
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex flex-col items-center justify-center p-8 text-center gap-3" style="border-top-color:${color};">
+        <i data-lucide="${isBonusChannel(channel) ? "sparkles" : "tv"}" width="36" height="36" class="text-neutral-400"></i>
+        <p class="text-sm font-bold text-white">Aucun flux vidéo actif pour ${esc(channel.nom)}.</p>
+        <p class="text-xs text-neutral-400 max-w-md">Retrouvez les programmes disponibles de cette chaîne juste en dessous.</p>
       </div>
     `;
     return;
   }
 
-  const radio = isRadioChannel(channel);
   const parsed = normalizeMediaUrl(channel.stream_url, { autoplay: true });
   if (!parsed) {
     wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex items-center justify-center text-sm text-neutral-300 p-8">
-        L’adresse du flux de diffusion n’est pas valide.
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex items-center justify-center p-8 text-sm text-neutral-300">
+        Flux vidéo indisponible pour le moment.
       </div>
     `;
-    return;
-  }
-
-  const isVideoEmbed =
-    parsed.src.includes("youtube.com/embed") || parsed.src.includes("player.twitch.tv");
-
-  if (radio && !isVideoEmbed) {
-    wrapper.innerHTML = `
-      <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #5a189a);">
-        <div class="w-full md:w-64 aspect-video flex-shrink-0 bg-white border border-[#2e2e2e] flex items-center justify-center p-6">
-          ${isFilled(channel.logo) && isSafeHttpUrl(channel.logo)
-            ? `<img src="${esc(channel.logo)}" alt="${esc(channel.nom)}" class="max-h-full max-w-full object-contain">`
-            : `<i data-lucide="radio" width="40" height="40" class="text-black"></i>`
-          }
-        </div>
-        <div class="flex-grow w-full space-y-3 text-center md:text-left">
-          <span class="text-xs font-bold uppercase tracking-wider text-neutral-400">Antenne Radio</span>
-          <h2 class="text-xl sm:text-2xl font-bold text-white leading-snug">${esc(channel.nom)}</h2>
-          <div id="live-radio-media-slot">
-            <audio id="live-radio-audio" controls autoplay class="w-full"></audio>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const audioEl = document.getElementById("live-radio-audio");
-    if (audioEl) {
-      if (parsed.type === "hls") {
-        attachHlsStream(audioEl, parsed.src, true);
-      } else {
-        audioEl.src = parsed.src;
-        audioEl.play().catch(() => {});
-        audioEl.addEventListener("error", () => {
-          const slot = document.getElementById("live-radio-media-slot");
-          if (slot) {
-            slot.innerHTML = `<iframe src="${esc(parsed.src)}" title="${esc(channel.nom)}" class="w-full border-0 bg-black" style="height:160px" allow="autoplay; encrypted-media"></iframe>`;
-          }
-        }, { once: true });
-      }
-    }
     return;
   }
 
   if (parsed.type === "hls" || parsed.type === "video") {
     wrapper.innerHTML = `
-      <div class="relative w-full bg-black border border-[#2e2e2e]">
-        <video id="live-video-el" controls autoplay playsinline class="w-full aspect-video bg-black"></video>
+      <div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
+        <video id="live-video-player" controls autoplay playsinline class="w-full aspect-video bg-black"></video>
       </div>
     `;
-    const videoEl = document.getElementById("live-video-el");
+    const videoEl = document.getElementById("live-video-player");
     if (videoEl) {
       if (parsed.type === "hls") {
         attachHlsStream(videoEl, parsed.src, true);
       } else {
         videoEl.src = parsed.src;
-        videoEl.play().catch(() => {});
       }
     }
     return;
   }
 
   wrapper.innerHTML = `
-    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e]">
+    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
       <iframe src="${esc(parsed.src)}" title="${esc(channel.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
     </div>
   `;
@@ -719,218 +584,162 @@ function renderLivePlayer(channel, isActive) {
 
 function renderOtherLiveChannels(currentChannel, diffusions) {
   const upnext = document.getElementById("upnext");
-  const upnextList = document.getElementById("upnext-list");
   const heading = document.getElementById("upnext-heading");
-  if (!upnext || !upnextList) return;
+  const list = document.getElementById("upnext-list");
+  if (!upnext || !list) return;
+
+  const others = diffusions.filter(d => String(d.id).trim() !== String(currentChannel.id).trim());
+  if (others.length === 0) return;
 
   if (heading) heading.textContent = "Autres antennes";
+  list.innerHTML = "";
 
-  const others = diffusions.filter(
-    d => isLivePlayable(d) && String(d.id).trim() !== String(currentChannel.id).trim()
-  );
-  if (!others.length) return;
-
-  upnextList.innerHTML = "";
-  others.forEach(ch => {
+  others.slice(0, 6).forEach(ch => {
     const col = getChannelColor(ch.nom, ch.role);
-    const link = document.createElement("a");
-    link.href = `watch.html?live=${encodeURIComponent(ch.id)}`;
-    link.className = "flex items-center gap-3 group hover:bg-[#1f1f1f] p-2 -mx-2 border-l-4 transition-colors";
-    link.style.borderLeftColor = col;
+    const fg = getReadableTextColor(col);
+    const live = isLivePlayable(ch);
+    const iconUrl = getChannelIcon(ch);
 
-    const kind = isBonusChannel(ch)
-      ? "Bonus"
-      : (isRadioChannel(ch) ? "Radio" : "Télévision");
+    const a = document.createElement("a");
+    a.href = live ? `watch.html?live=${encodeURIComponent(ch.id)}` : `chaines.html?id=${encodeURIComponent(ch.id)}`;
+    a.className = "flex items-center gap-3 p-2.5 bg-[#1f1f1f] hover:bg-[#262626] border-l-4 transition-colors group";
+    a.style.borderLeftColor = col;
 
-    link.innerHTML = `
-      <div class="w-20 h-11 bg-white flex items-center justify-center p-2 flex-shrink-0">
-        ${isFilled(ch.logo) && isSafeHttpUrl(ch.logo)
-          ? `<img src="${esc(ch.logo)}" alt="" loading="lazy" class="max-h-full max-w-full object-contain">`
-          : `<span class="text-[10px] font-bold text-black truncate">${esc(ch.nom)}</span>`
+    a.innerHTML = `
+      <div class="w-10 h-10 p-1.5 flex items-center justify-center flex-shrink-0" style="background-color:${col}; color:${fg};">
+        ${iconUrl
+          ? `<img src="${esc(iconUrl)}" alt="${esc(ch.nom)}" class="w-full h-full object-contain">`
+          : `<span class="text-xs font-bold">${esc((ch.nom || "?").charAt(0).toUpperCase())}</span>`
         }
       </div>
       <div class="min-w-0 flex-1">
-        <p class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">${esc(kind)}</p>
-        <p class="text-sm font-bold text-white leading-snug group-hover:underline underline-offset-4 truncate mt-0.5">${esc(ch.nom)}</p>
+        <p class="text-xs font-bold text-white truncate group-hover:underline underline-offset-4">${esc(ch.nom)}</p>
+        ${isBonusChannel(ch) ? `<span class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Bonus</span>` : ""}
       </div>
     `;
-    upnextList.appendChild(link);
+    list.appendChild(a);
   });
 
   upnext.classList.remove("hidden");
 }
 
-function createWatchShowCard(show, broadcaster) {
-  const colorValue = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
-  const channelName = broadcaster ? String(broadcaster.nom).trim() : "Zapping";
-  const podcast = isPodcastShow(show, broadcaster);
-  const studioName = isFilled(show.production) ? String(show.production).trim() : "";
-  const channelAndStudio = studioName ? `${channelName} - ${studioName}` : channelName;
+function renderMetadata(show, broadcaster, podcast) {
+  const channelName = broadcaster ? broadcaster.nom : "Zapping";
+  const channelColor = getChannelColor(channelName, broadcaster ? broadcaster.role : "");
 
-  const card = document.createElement("article");
-  card.className = "bbc-show-card bbc-show-card--on-white";
-  card.style.setProperty("--channel-color", colorValue);
+  const mainEl = document.getElementById("main-content");
+  if (mainEl) mainEl.style.setProperty("--channel-color", channelColor);
 
-  card.innerHTML = `
-    ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `
-      <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
-        <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy">
-        <span class="bbc-show-play-tag" aria-hidden="true">
-          <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
-        </span>
-      </a>
-    ` : ""}
+  const panel = document.getElementById("episode-panel");
+  if (panel) panel.style.borderTopColor = channelColor;
 
-    <div class="p-5 flex flex-col flex-1 gap-1.5">
-      <h3 class="bbc-show-title text-lg sm:text-xl font-bold text-black leading-snug">
-        <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
-      </h3>
-      <p class="text-sm font-normal text-[#262626] leading-snug">${esc(channelAndStudio)}</p>
-      <p class="text-xs font-normal text-[#525252] leading-relaxed line-clamp-3 mt-1">
-        ${esc(show.description || "Aucune description disponible.")}
-      </p>
-    </div>
-  `;
-
-  return card;
-}
-
-function renderLiveChannelCatalog(channel, allShows) {
-  const section = document.getElementById("channel-shows-section");
-  const grid = document.getElementById("channel-shows-grid");
-  const title = document.getElementById("channel-shows-title");
-  if (!grid) return;
-
-  grid.innerHTML = "";
-
-  if (title) {
-    const span = title.querySelector("span span");
-    if (span) span.textContent = `Programmes sur ${channel.nom}`;
-  }
-
-  const channelShows = buildUniqueSeriesList(
-    allShows.filter(s => String(s.diffusion_id ?? "").trim() === String(channel.id).trim())
-  );
-
-  if (channelShows.length === 0) {
-    if (section) section.style.display = "none";
-    return;
-  }
-  if (section) section.style.display = "";
-
-  channelShows.forEach(show => grid.appendChild(createWatchShowCard(show, channel)));
-}
-
-// ============================================================================
-// RENDU REPLAY / PODCAST (?id=<id>)
-// ============================================================================
-
-function renderMetadata(show, broadcaster, channelColor) {
   const pill = document.getElementById("hero-pill");
-  const backLink = document.getElementById("watch-back-link");
-  const backLabel = document.getElementById("watch-back-label");
-  const mediaTitle = document.getElementById("media-title");
-  const epSubtitle = document.getElementById("episode-subtitle");
-  const mediaDesc = document.getElementById("media-description");
-  const episodeTitleEl = document.getElementById("episode-title");
-  const badgeSeasonEpisode = document.getElementById("badge-season-episode");
-  const metaSep1 = document.getElementById("meta-sep-1");
-  const badgeProduction = document.getElementById("badge-production");
-  const logoWrap = document.getElementById("broadcaster-logo-wrap");
-  const logoImg = document.getElementById("broadcaster-logo");
-  const badgeBroadcaster = document.getElementById("badge-broadcaster");
-  const channelLink = document.getElementById("channel-catalog-link");
-  const pageCta = document.getElementById("channel-page-cta");
+  setPillStyle(pill, podcast ? "Podcast" : "Replay", channelColor);
 
-  setPillStyle(pill, broadcaster ? broadcaster.nom : "Zapping", channelColor);
+  document.title = `${show.nom} — ${episodeTitle(show)} | Zapping`;
 
-  if (broadcaster && backLink && backLabel) {
-    backLink.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
-    backLabel.textContent = `Retour à ${broadcaster.nom}`;
-  }
+  const titleEl = document.getElementById("media-title");
+  if (titleEl) titleEl.textContent = show.nom;
 
-  if (mediaTitle) {
-    mediaTitle.textContent = show.nom;
-    document.title = `${show.nom} — Zapping | Furnality`;
-  }
-
-  const epName = episodeTitle(show);
-  if (epSubtitle && epName && epName !== show.nom) {
-    epSubtitle.textContent = epName;
-    epSubtitle.classList.remove("hidden");
-  }
-
-  if (mediaDesc) {
-    mediaDesc.textContent = isFilled(show.description) ? show.description : "";
-  }
-
-  if (episodeTitleEl) {
-    episodeTitleEl.textContent = epName;
-  }
-
-  const hasSeasonOrEp = isFilled(show.saison) || isFilled(show.episode);
-  const hasProd = isFilled(show.production);
-
-  if (badgeSeasonEpisode && hasSeasonOrEp) {
-    badgeSeasonEpisode.textContent = episodeLabel(show);
-    badgeSeasonEpisode.classList.remove("hidden");
-  }
-
-  if (metaSep1 && hasSeasonOrEp && hasProd) {
-    metaSep1.classList.remove("hidden");
-  }
-
-  if (badgeProduction && hasProd) {
-    badgeProduction.textContent = show.production;
-    badgeProduction.classList.remove("hidden");
-  }
-
-  if (broadcaster && isFilled(broadcaster.logo) && isSafeHttpUrl(broadcaster.logo)) {
-    if (logoImg && logoWrap) {
-      logoImg.src = broadcaster.logo;
-      logoImg.alt = broadcaster.nom;
-      logoWrap.classList.remove("hidden");
+  const subtitleEl = document.getElementById("episode-subtitle");
+  if (subtitleEl) {
+    const epT = episodeTitle(show);
+    if (epT && epT !== show.nom) {
+      subtitleEl.textContent = epT;
+      subtitleEl.classList.remove("hidden");
     }
-  } else if (broadcaster && badgeBroadcaster) {
-    badgeBroadcaster.textContent = broadcaster.nom;
+  }
+
+  const epTitlePanel = document.getElementById("episode-title");
+  if (epTitlePanel) epTitlePanel.textContent = episodeTitle(show);
+
+  const descEl = document.getElementById("media-description");
+  if (descEl) descEl.textContent = show.description || "Aucune description disponible.";
+
+  const seEl = document.getElementById("badge-season-episode");
+  const sep1 = document.getElementById("meta-sep-1");
+  const prodEl = document.getElementById("badge-production");
+
+  if (seEl) {
+    seEl.textContent = episodeLabel(show);
+    seEl.classList.remove("hidden");
+  }
+  if (isFilled(show.production) && prodEl) {
+    if (sep1) sep1.classList.remove("hidden");
+    prodEl.textContent = String(show.production).trim();
+    prodEl.classList.remove("hidden");
+  }
+
+  const badgeBroadcaster = document.getElementById("badge-broadcaster");
+  if (badgeBroadcaster) {
+    badgeBroadcaster.textContent = channelName;
     badgeBroadcaster.classList.remove("hidden");
   }
 
-  if (channelLink && broadcaster) {
-    channelLink.textContent = "Page de la chaîne";
-    channelLink.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
+  const logoWrap = document.getElementById("broadcaster-logo-wrap");
+  const logoImg = document.getElementById("broadcaster-logo");
+  const iconUrl = getChannelIcon(broadcaster);
+  if (iconUrl && logoWrap && logoImg) {
+    logoWrap.style.backgroundColor = channelColor;
+    logoImg.src = iconUrl;
+    logoImg.alt = channelName;
+    logoWrap.classList.remove("hidden");
   }
 
-  if (pageCta && broadcaster) {
-    pageCta.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
-    pageCta.classList.remove("hidden");
+  if (broadcaster) {
+    const chLink = document.getElementById("channel-catalog-link");
+    if (chLink) chLink.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
+
+    const chCta = document.getElementById("channel-page-cta");
+    if (chCta) {
+      chCta.href = `chaines.html?id=${encodeURIComponent(broadcaster.id)}`;
+      chCta.classList.remove("hidden");
+    }
   }
 }
 
-function renderVideoPlayer(show) {
+function renderPlayer(show, broadcaster, podcast) {
   const wrapper = document.getElementById("player-wrapper");
   if (!wrapper) return;
+  const color = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
+  const mediaUrl = podcast ? show.podcast_url : show.video_url;
 
-  const parsed = isFilled(show.video_url) ? normalizeMediaUrl(show.video_url, { autoplay: true }) : null;
+  if (!isFilled(mediaUrl) || !isSafeHttpUrl(mediaUrl)) {
+    wrapper.innerHTML = `
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] border-t-4 flex items-center justify-center p-8 text-sm text-neutral-300" style="border-top-color:${color};">
+        Média indisponible pour cet épisode.
+      </div>
+    `;
+    return;
+  }
 
+  if (podcast) {
+    wrapper.innerHTML = `
+      <div class="w-full bg-[#141414] border border-[#2e2e2e] border-t-4 p-6 sm:p-8 flex flex-col items-center gap-4" style="border-top-color:${color};">
+        ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full max-w-md aspect-video object-cover bg-black">` : ""}
+        <audio controls class="w-full" src="${esc(mediaUrl)}"></audio>
+      </div>
+    `;
+    return;
+  }
+
+  const parsed = normalizeMediaUrl(mediaUrl, { autoplay: false });
   if (!parsed) {
     wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex flex-col items-center justify-center gap-3 text-center p-8">
-        <i data-lucide="video-off" width="36" height="36" class="text-neutral-400"></i>
-        <p class="text-sm text-neutral-300 font-bold">Le flux vidéo pour cette émission n’est pas accessible directement.</p>
+      <div class="aspect-video w-full bg-[#141414] border border-[#2e2e2e] flex items-center justify-center p-8 text-sm text-neutral-300">
+        Format vidéo non reconnu.
       </div>
     `;
     return;
   }
 
   if (parsed.type === "hls" || parsed.type === "video") {
-    const posterAttr = isFilled(show.image) && isSafeHttpUrl(show.image) ? ` poster="${esc(show.image)}"` : "";
     wrapper.innerHTML = `
-      <div class="relative w-full bg-black border border-[#2e2e2e]">
-        <video id="replay-video-el" controls controlsList="nodownload" playsinline class="w-full aspect-video bg-black"${posterAttr}></video>
+      <div class="relative w-full bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
+        <video id="replay-video-player" controls playsinline class="w-full aspect-video bg-black" ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `poster="${esc(show.image)}"` : ""}></video>
       </div>
     `;
-    const videoEl = document.getElementById("replay-video-el");
+    const videoEl = document.getElementById("replay-video-player");
     if (videoEl) {
       if (parsed.type === "hls") {
         attachHlsStream(videoEl, parsed.src, false);
@@ -942,259 +751,193 @@ function renderVideoPlayer(show) {
   }
 
   wrapper.innerHTML = `
-    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e]">
+    <div class="relative w-full aspect-video overflow-hidden bg-black border border-[#2e2e2e] border-t-4" style="border-top-color:${color};">
       <iframe src="${esc(parsed.src)}" title="${esc(show.nom)}" class="absolute inset-0 w-full h-full border-0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
     </div>
   `;
 }
 
-function renderAudioPlayer(show) {
-  const wrapper = document.getElementById("player-wrapper");
-  if (!wrapper) return;
-
-  let playerSlotHtml = `<p class="text-xs font-bold text-neutral-400">Le fichier audio pour ce podcast n’est pas disponible en lecture directe.</p>`;
-  let isHlsAudio = false;
-  let audioSrc = "";
-
-  if (isFilled(show.podcast_url) && isSafeHttpUrl(show.podcast_url)) {
-    const raw = String(show.podcast_url).trim();
-    const spotify = raw.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(episode|show|track|playlist)\/([A-Za-z0-9]+)/);
-    if (spotify) {
-      playerSlotHtml = `<iframe src="https://open.spotify.com/embed/${spotify[1]}/${spotify[2]}?theme=0" title="${esc(episodeTitle(show))}" class="w-full border-0" style="height:152px" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`;
-    } else if (/\.m3u8(\?.*)?(#.*)?$/i.test(raw)) {
-      isHlsAudio = true;
-      audioSrc = raw;
-      playerSlotHtml = `<audio id="replay-podcast-audio" controls class="w-full"></audio>`;
-    } else {
-      playerSlotHtml = `
-        <audio controls class="w-full">
-          <source src="${esc(raw)}">
-          Votre navigateur ne prend pas en charge le lecteur audio.
-        </audio>
-      `;
-    }
-  }
-
-  wrapper.innerHTML = `
-    <div class="bg-[#141414] border-t-4 p-6 sm:p-8 flex flex-col md:flex-row items-center gap-6" style="border-top-color: var(--channel-color, #5a189a);">
-      <div class="w-full md:w-72 aspect-video flex-shrink-0 bg-black border border-[#2e2e2e] overflow-hidden">
-        ${isFilled(show.image) && isSafeHttpUrl(show.image)
-          ? `<img src="${esc(show.image)}" alt="${esc(show.nom)}" class="w-full h-full object-cover">`
-          : `<div class="w-full h-full flex items-center justify-center text-neutral-400"><i data-lucide="radio" width="40" height="40"></i></div>`
-        }
-      </div>
-
-      <div class="flex-grow w-full space-y-3 text-center md:text-left">
-        <span class="text-xs font-bold uppercase tracking-wider text-neutral-400">Podcast / Flux audio</span>
-        <h2 class="text-xl sm:text-2xl font-bold text-white leading-snug">${esc(episodeTitle(show))}</h2>
-        ${playerSlotHtml}
-      </div>
-    </div>
-  `;
-
-  if (isHlsAudio && audioSrc) {
-    const audioEl = document.getElementById("replay-podcast-audio");
-    if (audioEl) attachHlsStream(audioEl, audioSrc, false);
-  }
-}
-
-function renderEpisodes(currentShow, allShows, isPodcast, channelColor) {
-  const grid = document.getElementById("episodes-grid");
-  const title = document.getElementById("episodes-title");
-  const eyebrow = document.getElementById("episodes-eyebrow");
-  const tabs = document.getElementById("season-tabs");
-  if (!grid) return;
-
-  const key = seriesKey(currentShow);
-  const episodes = allShows
-    .filter(s => seriesKey(s) === key)
-    .sort(compareShowOrder);
-
-  const idx = episodes.findIndex(e => String(e.id) === String(currentShow.id));
-  const prevEp = idx > 0 ? episodes[idx - 1] : null;
-  const nextEp = idx >= 0 && idx < episodes.length - 1 ? episodes[idx + 1] : null;
-
-  const epNav = document.getElementById("episode-nav");
+function renderEpisodeNav(episodes, currentShow) {
+  const nav = document.getElementById("episode-nav");
   const prevBtn = document.getElementById("prev-episode-btn");
   const nextBtn = document.getElementById("next-episode-btn");
+  if (!nav || !prevBtn || !nextBtn || episodes.length < 2) return;
 
-  if (epNav && prevBtn && nextBtn && (prevEp || nextEp)) {
-    epNav.classList.remove("hidden");
-    epNav.classList.add("flex");
-    if (prevEp) {
-      prevBtn.href = `watch.html?id=${encodeURIComponent(prevEp.id)}`;
-      prevBtn.classList.remove("opacity-35", "pointer-events-none");
-    } else {
-      prevBtn.href = "#";
-      prevBtn.classList.add("opacity-35", "pointer-events-none");
-    }
-    if (nextEp) {
-      nextBtn.href = `watch.html?id=${encodeURIComponent(nextEp.id)}`;
-      nextBtn.classList.remove("opacity-35", "pointer-events-none");
-    } else {
-      nextBtn.href = "#";
-      nextBtn.classList.add("opacity-35", "pointer-events-none");
-    }
+  const idx = episodes.findIndex(e => String(e.id) === String(currentShow.id));
+  if (idx === -1) return;
+
+  const prev = idx > 0 ? episodes[idx - 1] : null;
+  const next = idx < episodes.length - 1 ? episodes[idx + 1] : null;
+
+  if (prev) {
+    prevBtn.href = `watch.html?id=${encodeURIComponent(prev.id)}`;
+    prevBtn.classList.remove("opacity-40", "pointer-events-none");
+  } else {
+    prevBtn.classList.add("opacity-40", "pointer-events-none");
   }
 
-  const seasons = [...new Set(episodes.map(e => numOr(e.saison, 1)))].sort((a, b) => a - b);
-  const currentSeason = numOr(currentShow.saison, 1);
+  if (next) {
+    nextBtn.href = `watch.html?id=${encodeURIComponent(next.id)}`;
+    nextBtn.classList.remove("opacity-40", "pointer-events-none");
+  } else {
+    nextBtn.classList.add("opacity-40", "pointer-events-none");
+  }
 
+  nav.classList.remove("hidden");
+  nav.classList.add("flex");
+}
+
+function renderUpNext(episodes, currentShow, broadcaster, podcast) {
   const upnext = document.getElementById("upnext");
-  const upnextList = document.getElementById("upnext-list");
-  const coming = idx >= 0 ? episodes.slice(idx + 1, idx + 4) : [];
-  if (upnext && upnextList && coming.length) {
-    upnextList.innerHTML = "";
-    coming.forEach(e => {
-      const link = document.createElement("a");
-      link.href = `watch.html?id=${encodeURIComponent(e.id)}`;
-      link.className = "flex items-center gap-3 group hover:bg-[#1f1f1f] p-1.5 -mx-1.5 transition-colors";
-      link.innerHTML = `
-        ${isFilled(e.image) && isSafeHttpUrl(e.image)
-          ? `<img src="${esc(e.image)}" alt="" loading="lazy" class="w-24 aspect-video object-cover flex-shrink-0 bg-black">`
-          : `<div class="w-24 aspect-video flex-shrink-0 bg-black flex items-center justify-center text-neutral-500"><i data-lucide="${isPodcast ? "mic" : "play"}" width="15" height="15"></i></div>`
-        }
-        <div class="min-w-0">
-          <p class="text-[11px] font-bold uppercase tracking-wider text-neutral-400">${esc(episodeLabel(e))}</p>
-          <p class="text-sm font-bold text-white leading-snug group-hover:underline underline-offset-4 line-clamp-2">${esc(episodeTitle(e))}</p>
+  const list = document.getElementById("upnext-list");
+  if (!upnext || !list || episodes.length < 2) return;
+
+  const idx = episodes.findIndex(e => String(e.id) === String(currentShow.id));
+  const nextItems = episodes.slice(idx + 1, idx + 4);
+  if (!nextItems.length) return;
+
+  const col = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
+  list.innerHTML = "";
+
+  nextItems.forEach(ep => {
+    const a = document.createElement("a");
+    a.href = `watch.html?id=${encodeURIComponent(ep.id)}`;
+    a.className = "flex items-center gap-3 p-2.5 bg-[#1f1f1f] hover:bg-[#262626] border-l-4 transition-colors group";
+    a.style.borderLeftColor = col;
+
+    a.innerHTML = `
+      ${isFilled(ep.image) && isSafeHttpUrl(ep.image)
+        ? `<img src="${esc(ep.image)}" alt="" class="w-20 aspect-video object-cover bg-black flex-shrink-0">`
+        : `<div class="w-20 aspect-video bg-black flex items-center justify-center flex-shrink-0 text-neutral-500"><i data-lucide="${podcast ? "headphones" : "play"}" width="14" height="14"></i></div>`
+      }
+      <div class="min-w-0 flex-1">
+        <p class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">${esc(episodeLabel(ep))}</p>
+        <p class="text-xs font-bold text-white line-clamp-2 group-hover:underline underline-offset-4 mt-0.5">${esc(episodeTitle(ep))}</p>
+      </div>
+    `;
+    list.appendChild(a);
+  });
+
+  upnext.classList.remove("hidden");
+}
+
+function renderEpisodesBySeason(episodes, currentShow, broadcaster, podcast) {
+  const section = document.getElementById("episodes-section");
+  const tabs = document.getElementById("season-tabs");
+  const grid = document.getElementById("episodes-grid");
+  if (!section || !tabs || !grid || episodes.length < 2) {
+    if (section) section.classList.add("hidden");
+    return;
+  }
+
+  const col = getChannelColor(broadcaster ? broadcaster.nom : "", broadcaster ? broadcaster.role : "");
+  const seasonsMap = new Map();
+  episodes.forEach(ep => {
+    const s = numOr(ep.saison, 1);
+    if (!seasonsMap.has(s)) seasonsMap.set(s, []);
+    seasonsMap.get(s).push(ep);
+  });
+
+  const seasonNums = Array.from(seasonsMap.keys()).sort((a, b) => a - b);
+  let activeSeason = numOr(currentShow.saison, seasonNums[0]);
+
+  function drawSeason(sNum) {
+    activeSeason = sNum;
+    Array.from(tabs.children).forEach(btn => {
+      const isAct = Number(btn.dataset.season) === sNum;
+      btn.setAttribute("aria-selected", isAct ? "true" : "false");
+      btn.className = `pb-4 text-xs font-bold uppercase tracking-wider border-b-4 transition-colors whitespace-nowrap ${
+        isAct ? "border-black text-black" : "border-transparent text-[#525252] hover:text-black"
+      }`;
+    });
+
+    grid.innerHTML = "";
+    (seasonsMap.get(sNum) || []).forEach(ep => {
+      const isCurrent = String(ep.id) === String(currentShow.id);
+      const card = document.createElement("article");
+      card.className = `bbc-show-card${isCurrent ? " ring-2 ring-black" : ""}`;
+      card.style.setProperty("--channel-color", col);
+
+      card.innerHTML = `
+        ${isFilled(ep.image) && isSafeHttpUrl(ep.image) ? `
+          <a href="watch.html?id=${encodeURIComponent(ep.id)}" class="bbc-show-thumb">
+            <img src="${esc(ep.image)}" alt="${esc(episodeTitle(ep))}" loading="lazy">
+            <span class="bbc-show-play-tag" aria-hidden="true">
+              <i data-lucide="${podcast ? "headphones" : "play"}" width="15" height="15"></i>
+            </span>
+          </a>
+        ` : ""}
+        <div class="p-4 flex flex-col gap-1">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-[#525252]">${esc(episodeLabel(ep))}${isCurrent ? " · Lecture en cours" : ""}</p>
+          <h3 class="bbc-show-title text-base font-bold text-black leading-snug">
+            <a href="watch.html?id=${encodeURIComponent(ep.id)}">${esc(episodeTitle(ep))}</a>
+          </h3>
         </div>
       `;
-      upnextList.appendChild(link);
+      grid.appendChild(card);
     });
-    upnext.classList.remove("hidden");
-  }
-
-  if (title) {
-    const span = title.querySelector("span span");
-    if (span) span.textContent = isPodcast ? "Épisodes du podcast" : "Épisodes";
-  }
-  if (eyebrow) eyebrow.textContent = `Guide des émissions · ${episodes.length} épisode(s)`;
-
-  function drawSeason(season) {
-    grid.innerHTML = "";
-    episodes
-      .filter(e => numOr(e.saison, 1) === season)
-      .forEach(e => grid.appendChild(createEpisodeCard(e, String(e.id) === String(currentShow.id), isPodcast, channelColor)));
-
-    if (tabs) {
-      tabs.querySelectorAll("button").forEach(btn => {
-        const active = Number(btn.dataset.season) === season;
-        btn.setAttribute("aria-selected", String(active));
-        btn.className = `pb-4 text-xs font-bold uppercase tracking-wider whitespace-nowrap border-b-4 transition-colors ${
-          active ? "border-[#c8102e] text-black" : "border-transparent text-[#525252] hover:text-black"
-        }`;
-      });
-    }
     refreshIcons();
   }
 
-  if (tabs) {
-    tabs.innerHTML = "";
-    if (seasons.length > 1) {
-      seasons.forEach(season => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.setAttribute("role", "tab");
-        btn.dataset.season = String(season);
-        btn.textContent = `Saison ${season}`;
-        btn.addEventListener("click", () => drawSeason(season));
-        tabs.appendChild(btn);
-      });
-    } else {
-      const label = document.createElement("span");
-      label.className = "pb-4 text-xs font-bold uppercase tracking-wider text-black border-b-4 border-black";
-      label.textContent = `Saison ${seasons[0] || currentSeason}`;
-      tabs.appendChild(label);
-    }
-  }
-
-  drawSeason(currentSeason);
-}
-
-function createEpisodeCard(show, isActive, isPodcast, channelColor) {
-  const card = document.createElement("a");
-  card.href = `watch.html?id=${encodeURIComponent(show.id)}`;
-  card.className = "bbc-show-card group";
-  card.style.setProperty("--channel-color", isActive ? "#c8102e" : channelColor);
-
-  card.innerHTML = `
-    ${isFilled(show.image) && isSafeHttpUrl(show.image) ? `
-      <div class="bbc-show-thumb">
-        <img src="${esc(show.image)}" alt="" loading="lazy">
-        <span class="bbc-show-play-tag" aria-hidden="true">
-          <i data-lucide="${isPodcast ? "mic" : "play"}" width="15" height="15"></i>
-        </span>
-      </div>
-    ` : ""}
-    <div class="p-5 flex flex-col flex-1 gap-1.5">
-      <h3 class="bbc-show-title text-lg font-bold text-black leading-snug group-hover:underline underline-offset-4">
-        ${esc(episodeTitle(show))}
-      </h3>
-      <p class="text-sm font-normal text-[#262626] leading-snug">
-        ${esc(episodeLabel(show))}${isActive ? " · En cours" : ""}
-      </p>
-    </div>
-  `;
-
-  return card;
-}
-
-function renderChannelShows(currentShow, allShows, broadcaster) {
-  const section = document.getElementById("channel-shows-section");
-  const grid = document.getElementById("channel-shows-grid");
-  const title = document.getElementById("channel-shows-title");
-  if (!grid) return;
-
-  grid.innerHTML = "";
-
-  if (title && broadcaster) {
-    const span = title.querySelector("span span");
-    if (span) span.textContent = `Autres programmes sur ${broadcaster.nom}`;
-  }
-
-  const currentKey = seriesKey(currentShow);
-  const currentDiffusion = String(currentShow.diffusion_id ?? "").trim();
-
-  const channelShows = buildUniqueSeriesList(
-    allShows.filter(s => String(s.diffusion_id ?? "").trim() === currentDiffusion && seriesKey(s) !== currentKey)
-  );
-
-  if (channelShows.length === 0) {
-    if (section) section.style.display = "none";
-    return;
-  }
-  if (section) section.style.display = "";
-
-  channelShows.forEach(show => grid.appendChild(createWatchShowCard(show, broadcaster)));
-}
-
-function renderError(message) {
-  const wrapper = document.getElementById("player-wrapper");
-
-  if (wrapper) {
-    wrapper.innerHTML = `
-      <div class="aspect-video w-full bg-[#141414] border-t-4 border-[#c8102e] flex flex-col items-center justify-center gap-4 text-center p-8">
-        <i data-lucide="alert-circle" width="36" height="36" class="text-[#c8102e]"></i>
-        <p class="text-sm font-bold text-white">${esc(message)}</p>
-        <div class="flex flex-wrap items-center justify-center gap-3 mt-1">
-          <a href="index.html" class="inline-block px-5 py-2.5 bg-white text-black text-xs font-bold uppercase tracking-wider hover:bg-[#c8102e] hover:text-white transition-colors">
-            Retour à l’accueil
-          </a>
-          <a href="chaines.html" class="watch-bbc-btn text-xs">
-            Toutes les chaînes
-          </a>
-        </div>
-      </div>
-    `;
-  }
-
-  ["episode-panel", "episodes-section", "channel-shows-section", "episode-nav"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = "none";
+  tabs.innerHTML = "";
+  seasonNums.forEach(sNum => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.role = "tab";
+    btn.dataset.season = String(sNum);
+    btn.textContent = `Saison ${sNum}`;
+    btn.addEventListener("click", () => drawSeason(sNum));
+    tabs.appendChild(btn);
   });
 
-  const title = document.getElementById("media-title");
-  if (title) title.textContent = "Contenu indisponible";
+  drawSeason(activeSeason);
+}
 
-  refreshIcons();
+function renderChannelShows(broadcaster, shows, diffusions, currentShow) {
+  const section = document.getElementById("channel-shows-section");
+  const grid = document.getElementById("channel-shows-grid");
+  const titleSpan = document.querySelector("#channel-shows-title span span");
+  if (!section || !grid || !broadcaster) {
+    if (section) section.classList.add("hidden");
+    return;
+  }
+
+  if (titleSpan) titleSpan.textContent = `Autres programmes sur ${broadcaster.nom}`;
+
+  const chShows = shows.filter(s => String(s.diffusion_id ?? "").trim() === String(broadcaster.id).trim());
+  const unique = buildUniqueSeriesList(chShows).filter(s => !currentShow || seriesKey(s) !== seriesKey(currentShow));
+
+  if (!unique.length) {
+    section.classList.add("hidden");
+    return;
+  }
+
+  const col = getChannelColor(broadcaster.nom, broadcaster.role);
+  grid.innerHTML = "";
+  unique.slice(0, 6).forEach(show => {
+    const card = document.createElement("article");
+    card.className = "bbc-show-card bbc-show-card--on-white";
+    card.style.setProperty("--channel-color", col);
+    const hasImg = isFilled(show.image) && isSafeHttpUrl(show.image);
+    const studioName = isFilled(show.production) ? String(show.production).trim() : "";
+
+    card.innerHTML = `
+      ${hasImg ? `
+        <a href="watch.html?id=${encodeURIComponent(show.id)}" class="bbc-show-thumb">
+          <img src="${esc(show.image)}" alt="${esc(show.nom)}" loading="lazy">
+          <span class="bbc-show-play-tag" aria-hidden="true">
+            <i data-lucide="play" width="15" height="15"></i>
+          </span>
+        </a>
+      ` : ""}
+      <div class="p-5 flex flex-col flex-1 gap-1.5">
+        <h3 class="bbc-show-title text-lg font-bold text-black leading-snug">
+          <a href="watch.html?id=${encodeURIComponent(show.id)}">${esc(show.nom)}</a>
+        </h3>
+        <p class="text-sm text-[#262626]">${esc(studioName ? `${broadcaster.nom} - ${studioName}` : broadcaster.nom)}</p>
+        <p class="text-xs text-[#525252] line-clamp-2 mt-1">${esc(show.description || "Aucune description disponible.")}</p>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
 }
