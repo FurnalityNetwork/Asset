@@ -1,27 +1,20 @@
 /* ==========================================================================
    ZAPPING BY FURNALITY — Feuille unifiée (v11)
-   Socle neutre + identités Furnality / Chaînes / Radio / CRAN
+   Architecture éditoriale — sans <style> inline
    ========================================================================== */
 
 :root {
-  /* Identités maison */
-  --zapping-accent: #c8102e;
-  --rdo-indigo: #5a189a;
-  --cran-cyan: #0edfeb;
-
-  /* Surfaces neutres */
-  --zapping-bg: #f6f6f6;
+  /* Socle Zapping */
+  --zapping-red: #c8102e;
+  --zapping-canvas: #f8f8f8;
   --zapping-surface: #ffffff;
-  --zapping-ink: #0a0a0a;
-  --zapping-muted: #525252;
-  --zapping-border: #dfdfdf;
-
   --zapping-dark: #000000;
-  --zapping-dark-surface: #121212;
-  --zapping-dark-elevated: #222222;
-  --zapping-dark-border: #2c2c2c;
+  --zapping-dark-card: #141414;
+  --zapping-dark-btn: #262626;
+  --zapping-border: #e2e2e2;
+  --zapping-dark-border: #2e2e2e;
 
-  /* Couleurs des chaînes */
+  /* Identités couleurs des chaînes & pôles (synchronisées avec home.js) */
   --cos-primary: #0055FF;
   --sos-primary: #FF1D25;
   --sgfr-primary: #10D050;
@@ -31,6 +24,8 @@
   --c7-primary: #FF007F;
   --c8-primary: #5856D6;
   --obf-primary: #944613;
+  --rdo-indigo: #5a189a;
+  --cyan: #0edfeb;
 }
 
 .no-scrollbar {
@@ -146,7 +141,7 @@ header .service-nav-link.accent-cran,
   color: #000000;
 }
 
-/* --- En-têtes de section Zapping (chevron intégré) --- */
+/* --- En-têtes de section (chevron intégré) --- */
 .section-heading-link {
   display: inline-flex;
   align-items: center;
@@ -305,25 +300,11 @@ a.section-heading-link:hover svg {
   min-height: 7.25rem;
   padding: 1.25rem 1rem;
   text-align: center;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 
 a.zapping-channel-card:hover {
-  background-color: #f3f3f3;
-}
-
-.zapping-channel-card--offline {
-  background-color: #e5e5e5 !important;
-  border-top-color: #a3a3a3 !important;
-  color: #525252 !important;
-  cursor: not-allowed;
-  pointer-events: none;
-  opacity: 0.75;
-}
-
-.zapping-channel-card--offline img {
-  filter: grayscale(100%);
-  opacity: 0.65;
+  background-color: #f0f0f0;
 }
 
 /* --- Cartes Annuaire complet des chaînes (chaines.html) --- */
@@ -342,7 +323,7 @@ a.zapping-channel-card:hover {
 
 .zapping-dir-logo {
   height: 5.5rem;
-  background-color: var(--zapping-surface);
+  background-color: #ffffff;
   border-bottom: 1px solid var(--zapping-border);
   padding: 1rem 1.25rem;
   display: flex;
@@ -490,4 +471,24 @@ a.zapping-channel-card:hover {
   border: 1px solid var(--zapping-dark-border);
   border-top: 4px solid var(--zapping-red);
   color: #ffffff;
+}
+
+/* --- v10 : compléments (carte chaîne hors antenne, alias bouton Watch) --- */
+.zapping-channel-card--offline {
+  background-color: #e5e5e5 !important;
+  border-top-color: #a3a3a3 !important;
+  color: #525252 !important;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s ease;
+}
+
+.zapping-channel-card--offline:hover,
+.zapping-channel-card--offline:focus-visible {
+  opacity: 0.95;
+}
+
+.zapping-channel-card--offline img {
+  filter: grayscale(100%);
+  opacity: 0.65;
 }
