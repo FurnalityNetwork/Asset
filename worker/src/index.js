@@ -6,9 +6,11 @@
  * + Alias de compatibilité branchés sur les nouvelles tables (incluant /api/footer-links).
  */
 
+import { handleAdmin } from "./admin.js";
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
@@ -88,6 +90,11 @@ export default {
     const segments = path.split("/").filter(Boolean);
     const params = url.searchParams;
     const method = request.method;
+
+    // Dashboard d'administration (protégé par le secret ADMIN_TOKEN)
+    if (path === "/api/admin" || path.startsWith("/api/admin/")) {
+      return handleAdmin(request, env, url, CORS_HEADERS);
+    }
 
     try {
       // =====================================================================
@@ -1410,4 +1417,3 @@ export default {
     }
   },
 };
-Evaluating database schema tables
