@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ZAPPING BY FURNALITY — Script principal (v25)
+   ZAPPING BY FURNALITY — Script principal (v26)
    - Images 1 & 3 (À la une & Chaînes) : cartes blanches, bandeau couleur en haut,
      logo entier (channel.logo), PAS de badge Bonus/Direct/Hors antenne.
      Si hors antenne : carte grise et non cliquable.
@@ -20,8 +20,6 @@ const CHANNEL_COLOR_VARS = {
   "Stream Animation Zone": "--saz-primary",
   "Asta of Mitologi": "--aom-primary",
   "Toku Dungeon": "--td-primary",
-  "CANAL 7": "--c7-primary",
-  "CANAL 8": "--c8-primary",
   "One by Furnality": "--obf-primary"
 };
 
@@ -267,8 +265,14 @@ function getChannelColor(name, role = "") {
   if (String(role).trim().toUpperCase() === "RDO" || isRadioName(name)) return getRadioColor();
   if (!name) return "#000000";
   const lower = String(name).trim().toLowerCase();
+  // 1) Source de vérité : la couleur de la base (zap_channels.accent_color)
+  const dbKey = CHANNEL_ACCENT_REGISTRY[lower]
+    ? lower
+    : Object.keys(CHANNEL_ACCENT_REGISTRY).find(k => lower.startsWith(k));
+  if (dbKey) return CHANNEL_ACCENT_REGISTRY[dbKey];
+  // 2) Secours uniquement (base pas encore chargée ou couleur absente) : anciennes couleurs en dur
   const key = Object.keys(CHANNEL_COLOR_VARS).find(k => lower.startsWith(k.toLowerCase()));
-  if (!key) return CHANNEL_ACCENT_REGISTRY[lower] || "#000000";
+  if (!key) return "#000000";
   const varName = CHANNEL_COLOR_VARS[key];
   return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || CHANNEL_COLOR_FALLBACKS[varName] || "#000000";
 }
