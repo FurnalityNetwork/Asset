@@ -2075,3 +2075,4 @@ async function handleAuth(request, env, url, cors) {
     return authReply({ error: "Requête refusée." }, 400, cors);
   }
 }
+
