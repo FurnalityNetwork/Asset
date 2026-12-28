@@ -6,6 +6,7 @@
  * + Alias de compatibilité branchés sur les nouvelles tables (incluant /api/footer-links).
  */
 
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -73,365 +74,6 @@ function makeReportCode() {
   return `CRAN-${year}-${hex}`;
 }
 
-// ===== Dashboard d'administration (ex-admin.js) =====
-/**
- * Furnality Studio — API d'administration (dashboard)
- * Toutes les routes sont sous /api/admin et exigent :  Authorization: Bearer <ADMIN_TOKEN>
- * Le secret se règle avec :  npx wrangler secret put ADMIN_TOKEN   (jamais dans un fichier)
- *
- * L'API lit la structure de la base (PRAGMA) : elle fonctionne pour toute table autorisée,
- * y compris celles ajoutées plus tard. Requêtes préparées uniquement, identifiants validés.
- */
-
-const ALLOWED_PREFIXES = ["zap_", "news_", "rad_", "rff_", "cran_"];
-const ALLOWED_EXACT = ["footer_links"];
-const HIDDEN_TABLES = new Set(["news_push_subs"]); // abonnements push : jamais exposés
-
-const MAX_LIMIT = 200;
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function isAllowedName(name) {
-  if (HIDDEN_TABLES.has(name)) return false;
-  return ALLOWED_EXACT.includes(name) || ALLOWED_PREFIXES.some((p) => name.startsWith(p));
-}
-
-function respond(data, status, cors) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Robots-Tag": "noindex",
-      ...cors,
-    },
-  });
-}
-
-const enc = new TextEncoder();
-
-async function tokenMatches(provided, expected) {
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", enc.encode(provided)),
-    crypto.subtle.digest("SHA-256", enc.encode(expected)),
-  ]);
-  const x = new Uint8Array(a);
-  const y = new Uint8Array(b);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
-  return diff === 0;
-}
-
-const qi = (name) => `"${String(name).replace(/"/g, '""')}"`;
-
-// ---------------------------------------------------------------------------
-// Schéma
-// ---------------------------------------------------------------------------
-function parseEnums(sql) {
-  const enums = {};
-  if (!sql) return enums;
-  const re = /CHECK\s*\(\s*["`\[]?(\w+)["`\]]?\s+IN\s*\(([^)]*)\)\s*\)/gi;
-  let m;
-  while ((m = re.exec(sql))) {
-    const values = [...m[2].matchAll(/'((?:[^']|'')*)'/g)].map((v) => v[1].replace(/''/g, "'"));
-    if (values.length) enums[m[1]] = values;
-  }
-  return enums;
-}
-
-function cleanDefault(raw) {
-  if (raw === null || raw === undefined) return null;
-  let s = String(raw).trim();
-  if (/^'.*'$/.test(s)) return s.slice(1, -1).replace(/''/g, "'");
-  if (/^\(?\s*datetime\('now'\)\s*\)?$/i.test(s) || /^CURRENT_TIMESTAMP$/i.test(s)) return "__now__";
-  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
-  return s;
-}
-
-async function listTables(env) {
-  const { results } = await env.DB.prepare(
-    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name"
-  ).all();
-  return results.filter((t) => isAllowedName(t.name));
-}
-
-async function describeTable(env, table) {
-  const { results } = await env.DB.prepare(`PRAGMA table_info(${qi(table.name)})`).all();
-  const enums = parseEnums(table.sql);
-  const columns = results.map((c) => ({
-    name: c.name,
-    type: (c.type || "").toUpperCase(),
-    notnull: !!c.notnull,
-    default: cleanDefault(c.dflt_value),
-    pk: c.pk > 0,
-    enum: enums[c.name] || null,
-  }));
-  return { name: table.name, columns };
-}
-
-async function getTable(env, name) {
-  if (typeof name !== "string" || !isAllowedName(name)) {
-    throw new HttpError(404, "Table inconnue ou non autorisée.");
-  }
-  const tables = await listTables(env);
-  const t = tables.find((x) => x.name === name);
-  if (!t) throw new HttpError(404, "Table introuvable.");
-  return describeTable(env, t);
-}
-
-const isTextType = (type) => type === "" || /CHAR|TEXT|CLOB/.test(type);
-const isIntType = (type) => /INT/.test(type);
-const isRealType = (type) => /REAL|FLOA|DOUB|NUM|DEC/.test(type);
-
-// ---------------------------------------------------------------------------
-// Conversion des valeurs reçues
-// ---------------------------------------------------------------------------
-function coerce(col, raw) {
-  if (raw === undefined) return { skip: true };
-  let v = raw;
-  if (typeof v === "string") {
-    const trimmed = v.trim();
-    if (trimmed === "" && !col.pk) v = null;
-  }
-  if (v === null) return { value: null };
-  if (typeof v === "boolean") v = v ? 1 : 0;
-  if (isIntType(col.type)) {
-    const n = Number(v);
-    if (!Number.isFinite(n) || !Number.isInteger(n)) {
-      throw new HttpError(400, `« ${col.name} » doit être un nombre entier.`);
-    }
-    return { value: n };
-  }
-  if (isRealType(col.type)) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) throw new HttpError(400, `« ${col.name} » doit être un nombre.`);
-    return { value: n };
-  }
-  if (typeof v === "object") throw new HttpError(400, `Valeur invalide pour « ${col.name} ».`);
-  return { value: String(v) };
-}
-
-function buildValues(table, input, mode) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new HttpError(400, "Corps de requête invalide (« values » attendu).");
-  }
-  const byName = new Map(table.columns.map((c) => [c.name, c]));
-  for (const key of Object.keys(input)) {
-    if (!byName.has(key)) throw new HttpError(400, `Colonne inconnue : « ${key} ».`);
-  }
-  const out = {};
-  for (const col of table.columns) {
-    if (!(col.name in input)) continue;
-    if (mode === "update" && col.name === "id" && col.pk) continue; // l'identifiant ne change pas
-    const r = coerce(col, input[col.name]);
-    if (r.skip) continue;
-    if (r.value === null && col.notnull) {
-      if (mode === "insert" && col.default !== null) continue; // la valeur par défaut s'applique
-      if (!(col.pk && isIntType(col.type) && mode === "insert")) {
-        throw new HttpError(400, `Le champ « ${col.name} » est obligatoire.`);
-      }
-      continue;
-    }
-    if (r.value === null && col.pk && mode === "insert") continue;
-    out[col.name] = r.value;
-  }
-  const hasUpdatedAt = byName.has("updated_at");
-  if (mode === "update" && hasUpdatedAt && !("updated_at" in input)) {
-    out.__touch = true;
-  }
-  return out;
-}
-
-function friendlyDbError(err) {
-  const msg = String(err && err.message ? err.message : err);
-  let m;
-  if ((m = msg.match(/UNIQUE constraint failed: (\w+)\.(\w+)/))) {
-    return `Cette valeur existe déjà pour « ${m[2]} » : elle doit être unique.`;
-  }
-  if ((m = msg.match(/NOT NULL constraint failed: (\w+)\.(\w+)/))) {
-    return `Le champ « ${m[2]} » est obligatoire.`;
-  }
-  if (/CHECK constraint failed/i.test(msg)) {
-    return "Une valeur n'est pas autorisée (liste de choix ou contrainte non respectée).";
-  }
-  if (/FOREIGN KEY constraint failed/i.test(msg)) {
-    return "Cette ligne est liée à d'autres données (suppression ou référence impossible).";
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// Routes
-// ---------------------------------------------------------------------------
-async function routeSchema(env) {
-  const tables = await listTables(env);
-  const described = await Promise.all(
-    tables.map(async (t) => {
-      const d = await describeTable(env, t);
-      const c = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${qi(t.name)}`).first();
-      return { ...d, count: c ? c.n : 0 };
-    })
-  );
-  return { tables: described };
-}
-
-async function routeRows(env, url) {
-  const p = url.searchParams;
-  const table = await getTable(env, p.get("table"));
-  const limit = Math.min(Math.max(parseInt(p.get("limit") || "50", 10) || 50, 1), MAX_LIMIT);
-  const offset = Math.max(parseInt(p.get("offset") || "0", 10) || 0, 0);
-  const names = new Set(table.columns.map((c) => c.name));
-
-  const binds = [];
-  let where = "";
-  const q = (p.get("q") || "").trim();
-  if (q) {
-    const textCols = table.columns.filter((c) => isTextType(c.type)).map((c) => c.name);
-    const numCols = table.columns.filter((c) => !isTextType(c.type)).map((c) => c.name);
-    const parts = [...textCols, ...numCols].map((n) => `CAST(${qi(n)} AS TEXT) LIKE ? ESCAPE '\\'`);
-    if (parts.length) {
-      const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-      where = `WHERE ${parts.join(" OR ")}`;
-      parts.forEach(() => binds.push(like));
-    }
-  }
-
-  let orderSql;
-  const order = p.get("order");
-  const dir = p.get("dir") === "desc" ? "DESC" : "ASC";
-  if (order && names.has(order)) {
-    orderSql = `${qi(order)} ${dir}, rowid ASC`;
-  } else if (names.has("display_order")) {
-    orderSql = `"display_order" ASC, rowid ASC`;
-  } else {
-    orderSql = "rowid DESC";
-  }
-
-  const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${qi(table.name)} ${where}`)
-    .bind(...binds)
-    .first();
-  const { results } = await env.DB.prepare(
-    `SELECT rowid AS _rid, * FROM ${qi(table.name)} ${where} ORDER BY ${orderSql} LIMIT ? OFFSET ?`
-  )
-    .bind(...binds, limit, offset)
-    .all();
-
-  return { table: table.name, total: total ? total.n : 0, limit, offset, rows: results };
-}
-
-async function fetchRow(env, table, rid) {
-  return env.DB.prepare(`SELECT rowid AS _rid, * FROM ${qi(table)} WHERE rowid = ?`).bind(rid).first();
-}
-
-async function routeInsert(env, body) {
-  const table = await getTable(env, body.table);
-  const values = buildValues(table, body.values || {}, "insert");
-  const cols = table.columns.map((c) => c.name);
-  const keys = Object.keys(values).filter((k) => cols.includes(k));
-
-  let sql;
-  if (keys.length === 0) {
-    sql = `INSERT INTO ${qi(table.name)} DEFAULT VALUES`;
-  } else {
-    sql = `INSERT INTO ${qi(table.name)} (${keys.map(qi).join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`;
-  }
-  const res = await env.DB.prepare(sql)
-    .bind(...keys.map((k) => values[k]))
-    .run();
-  const rid = res.meta && res.meta.last_row_id;
-  const row = rid ? await fetchRow(env, table.name, rid) : null;
-  return { ok: true, row };
-}
-
-async function routeUpdate(env, body) {
-  const table = await getTable(env, body.table);
-  const rid = Number(body.rid);
-  if (!Number.isInteger(rid)) throw new HttpError(400, "Identifiant de ligne manquant.");
-  const values = buildValues(table, body.values || {}, "update");
-  const touch = values.__touch;
-  delete values.__touch;
-  const keys = Object.keys(values);
-  if (!keys.length && !touch) throw new HttpError(400, "Rien à modifier.");
-
-  const sets = keys.map((k) => `${qi(k)} = ?`);
-  if (touch) sets.push(`"updated_at" = datetime('now')`);
-  const res = await env.DB.prepare(`UPDATE ${qi(table.name)} SET ${sets.join(", ")} WHERE rowid = ?`)
-    .bind(...keys.map((k) => values[k]), rid)
-    .run();
-  if (res.meta && res.meta.changes === 0) throw new HttpError(404, "Ligne introuvable.");
-  return { ok: true, row: await fetchRow(env, table.name, rid) };
-}
-
-async function routeDelete(env, url) {
-  const table = await getTable(env, url.searchParams.get("table"));
-  const rid = Number(url.searchParams.get("rid"));
-  if (!Number.isInteger(rid)) throw new HttpError(400, "Identifiant de ligne manquant.");
-  const res = await env.DB.prepare(`DELETE FROM ${qi(table.name)} WHERE rowid = ?`).bind(rid).run();
-  if (res.meta && res.meta.changes === 0) throw new HttpError(404, "Ligne introuvable.");
-  return { ok: true };
-}
-
-async function routeExport(env) {
-  const tables = await listTables(env);
-  const data = {};
-  for (const t of tables) {
-    const { results } = await env.DB.prepare(`SELECT * FROM ${qi(t.name)}`).all();
-    data[t.name] = results;
-  }
-  return { exported_at: new Date().toISOString(), tables: data };
-}
-
-async function readBody(request) {
-  try {
-    const b = await request.json();
-    if (!b || typeof b !== "object") throw new Error();
-    return b;
-  } catch {
-    throw new HttpError(400, "Corps JSON invalide.");
-  }
-}
-
-async function handleAdmin(request, env, url, cors) {
-  try {
-    if (!env.ADMIN_TOKEN || String(env.ADMIN_TOKEN).length < 16) {
-      return respond(
-        { error: "Dashboard non activé : définis le secret ADMIN_TOKEN (16 caractères minimum)." },
-        503,
-        cors
-      );
-    }
-    const header = request.headers.get("Authorization") || "";
-    const provided = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-    if (!provided || !(await tokenMatches(provided, String(env.ADMIN_TOKEN)))) {
-      return respond({ error: "Mot de passe administrateur incorrect." }, 401, cors);
-    }
-
-    const path = url.pathname.replace(/\/+$/, "");
-    const method = request.method;
-
-    if (path === "/api/admin/ping" && method === "GET") return respond({ ok: true }, 200, cors);
-    if (path === "/api/admin/schema" && method === "GET") return respond(await routeSchema(env), 200, cors);
-    if (path === "/api/admin/export" && method === "GET") return respond(await routeExport(env), 200, cors);
-    if (path === "/api/admin/rows") {
-      if (method === "GET") return respond(await routeRows(env, url), 200, cors);
-      if (method === "POST") return respond(await routeInsert(env, await readBody(request)), 201, cors);
-      if (method === "PATCH") return respond(await routeUpdate(env, await readBody(request)), 200, cors);
-      if (method === "DELETE") return respond(await routeDelete(env, url), 200, cors);
-    }
-    return respond({ error: "Route admin inconnue." }, 404, cors);
-  } catch (err) {
-    if (err instanceof HttpError) return respond({ error: err.message }, err.status, cors);
-    const friendly = friendlyDbError(err);
-    if (friendly) return respond({ error: friendly }, 400, cors);
-    return respond({ error: "Erreur serveur.", detail: String(err && err.message ? err.message : err) }, 500, cors);
-  }
-}
-
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -448,7 +90,11 @@ export default {
     const params = url.searchParams;
     const method = request.method;
 
-    // Dashboard d'administration (protégé par le secret ADMIN_TOKEN)
+    if (path.startsWith("/api/auth/")) {
+      return handleAuth(request, env, url, CORS_HEADERS);
+    }
+
+    // Dashboard d'administration (protégé par passkey)
     if (path === "/api/admin" || path.startsWith("/api/admin/")) {
       return handleAdmin(request, env, url, CORS_HEADERS);
     }
@@ -1774,3 +1420,658 @@ export default {
     }
   },
 };
+
+// ===== admin.js =====
+/**
+ * Furnality Studio — API d'administration (dashboard)
+ * Toutes les routes sont sous /api/admin et exigent une session ouverte par passkey (voir auth.js).
+ *
+ * L'API lit la structure de la base (PRAGMA) : elle fonctionne pour toute table autorisée,
+ * y compris celles ajoutées plus tard. Requêtes préparées uniquement, identifiants validés.
+ */
+
+
+const ALLOWED_PREFIXES = ["zap_", "news_", "rad_", "rff_", "cran_"];
+const ALLOWED_EXACT = ["footer_links"];
+const HIDDEN_TABLES = new Set(["news_push_subs"]); // abonnements push : jamais exposés
+
+const MAX_LIMIT = 200;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function isAllowedName(name) {
+  if (HIDDEN_TABLES.has(name)) return false;
+  return ALLOWED_EXACT.includes(name) || ALLOWED_PREFIXES.some((p) => name.startsWith(p));
+}
+
+function respond(data, status, cors) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex",
+      ...cors,
+    },
+  });
+}
+
+const qi = (name) => `"${String(name).replace(/"/g, '""')}"`;
+
+// ---------------------------------------------------------------------------
+// Schéma
+// ---------------------------------------------------------------------------
+function parseEnums(sql) {
+  const enums = {};
+  if (!sql) return enums;
+  const re = /CHECK\s*\(\s*["`\[]?(\w+)["`\]]?\s+IN\s*\(([^)]*)\)\s*\)/gi;
+  let m;
+  while ((m = re.exec(sql))) {
+    const values = [...m[2].matchAll(/'((?:[^']|'')*)'/g)].map((v) => v[1].replace(/''/g, "'"));
+    if (values.length) enums[m[1]] = values;
+  }
+  return enums;
+}
+
+function cleanDefault(raw) {
+  if (raw === null || raw === undefined) return null;
+  let s = String(raw).trim();
+  if (/^'.*'$/.test(s)) return s.slice(1, -1).replace(/''/g, "'");
+  if (/^\(?\s*datetime\('now'\)\s*\)?$/i.test(s) || /^CURRENT_TIMESTAMP$/i.test(s)) return "__now__";
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  return s;
+}
+
+const category = (name) => ALLOWED_EXACT.includes(name) ? name : ALLOWED_PREFIXES.find((p) => name.startsWith(p));
+const can = (me, name, action) => me.root || (!!me.perms[category(name)] && (!action || me.perms[category(name)].includes(action)));
+function demand(me, name, action) {
+  if (!can(me, name, action)) throw new HttpError(403, "Ton profil n'a pas ce droit.");
+}
+
+async function listTables(env, me) {
+  const { results } = await env.DB.prepare(
+    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name"
+  ).all();
+  return results.filter((t) => isAllowedName(t.name) && can(me, t.name));
+}
+
+async function describeTable(env, table) {
+  const { results } = await env.DB.prepare(`PRAGMA table_info(${qi(table.name)})`).all();
+  const enums = parseEnums(table.sql);
+  const columns = results.map((c) => ({
+    name: c.name,
+    type: (c.type || "").toUpperCase(),
+    notnull: !!c.notnull,
+    default: cleanDefault(c.dflt_value),
+    pk: c.pk > 0,
+    enum: enums[c.name] || null,
+  }));
+  return { name: table.name, columns };
+}
+
+async function getTable(env, me, name, action) {
+  if (typeof name !== "string" || !isAllowedName(name)) {
+    throw new HttpError(404, "Table inconnue ou non autorisée.");
+  }
+  demand(me, name, action);
+  const tables = await listTables(env, me);
+  const t = tables.find((x) => x.name === name);
+  if (!t) throw new HttpError(404, "Table introuvable.");
+  return describeTable(env, t);
+}
+
+const isTextType = (type) => type === "" || /CHAR|TEXT|CLOB/.test(type);
+const isIntType = (type) => /INT/.test(type);
+const isRealType = (type) => /REAL|FLOA|DOUB|NUM|DEC/.test(type);
+
+// ---------------------------------------------------------------------------
+// Conversion des valeurs reçues
+// ---------------------------------------------------------------------------
+function coerce(col, raw) {
+  if (raw === undefined) return { skip: true };
+  let v = raw;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (trimmed === "" && !col.pk) v = null;
+  }
+  if (v === null) return { value: null };
+  if (typeof v === "boolean") v = v ? 1 : 0;
+  if (isIntType(col.type)) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || !Number.isInteger(n)) {
+      throw new HttpError(400, `« ${col.name} » doit être un nombre entier.`);
+    }
+    return { value: n };
+  }
+  if (isRealType(col.type)) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new HttpError(400, `« ${col.name} » doit être un nombre.`);
+    return { value: n };
+  }
+  if (typeof v === "object") throw new HttpError(400, `Valeur invalide pour « ${col.name} ».`);
+  return { value: String(v) };
+}
+
+function buildValues(table, input, mode) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new HttpError(400, "Corps de requête invalide (« values » attendu).");
+  }
+  const byName = new Map(table.columns.map((c) => [c.name, c]));
+  for (const key of Object.keys(input)) {
+    if (!byName.has(key)) throw new HttpError(400, `Colonne inconnue : « ${key} ».`);
+  }
+  const out = {};
+  for (const col of table.columns) {
+    if (!(col.name in input)) continue;
+    if (mode === "update" && col.name === "id" && col.pk) continue; // l'identifiant ne change pas
+    const r = coerce(col, input[col.name]);
+    if (r.skip) continue;
+    if (r.value === null && col.notnull) {
+      if (mode === "insert" && col.default !== null) continue; // la valeur par défaut s'applique
+      if (!(col.pk && isIntType(col.type) && mode === "insert")) {
+        throw new HttpError(400, `Le champ « ${col.name} » est obligatoire.`);
+      }
+      continue;
+    }
+    if (r.value === null && col.pk && mode === "insert") continue;
+    out[col.name] = r.value;
+  }
+  const hasUpdatedAt = byName.has("updated_at");
+  if (mode === "update" && hasUpdatedAt && !("updated_at" in input)) {
+    out.__touch = true;
+  }
+  return out;
+}
+
+function friendlyDbError(err) {
+  const msg = String(err && err.message ? err.message : err);
+  let m;
+  if ((m = msg.match(/UNIQUE constraint failed: (\w+)\.(\w+)/))) {
+    return `Cette valeur existe déjà pour « ${m[2]} » : elle doit être unique.`;
+  }
+  if ((m = msg.match(/NOT NULL constraint failed: (\w+)\.(\w+)/))) {
+    return `Le champ « ${m[2]} » est obligatoire.`;
+  }
+  if (/CHECK constraint failed/i.test(msg)) {
+    return "Une valeur n'est pas autorisée (liste de choix ou contrainte non respectée).";
+  }
+  if (/FOREIGN KEY constraint failed/i.test(msg)) {
+    return "Cette ligne est liée à d'autres données (suppression ou référence impossible).";
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+async function routeSchema(env, me) {
+  const tables = await listTables(env, me);
+  const described = await Promise.all(
+    tables.map(async (t) => {
+      const d = await describeTable(env, t);
+      const c = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${qi(t.name)}`).first();
+      return { ...d, count: c ? c.n : 0 };
+    })
+  );
+  return { tables: described, me: { name: me.name, root: me.root, perms: me.perms, deviceId: me.deviceId } };
+}
+
+async function routeRows(env, me, url) {
+  const p = url.searchParams;
+  const table = await getTable(env, me, p.get("table"));
+  const limit = Math.min(Math.max(parseInt(p.get("limit") || "50", 10) || 50, 1), MAX_LIMIT);
+  const offset = Math.max(parseInt(p.get("offset") || "0", 10) || 0, 0);
+  const names = new Set(table.columns.map((c) => c.name));
+
+  const binds = [];
+  let where = "";
+  const q = (p.get("q") || "").trim();
+  if (q) {
+    const textCols = table.columns.filter((c) => isTextType(c.type)).map((c) => c.name);
+    const numCols = table.columns.filter((c) => !isTextType(c.type)).map((c) => c.name);
+    const parts = [...textCols, ...numCols].map((n) => `CAST(${qi(n)} AS TEXT) LIKE ? ESCAPE '\\'`);
+    if (parts.length) {
+      const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+      where = `WHERE ${parts.join(" OR ")}`;
+      parts.forEach(() => binds.push(like));
+    }
+  }
+
+  let orderSql;
+  const order = p.get("order");
+  const dir = p.get("dir") === "desc" ? "DESC" : "ASC";
+  if (order && names.has(order)) {
+    orderSql = `${qi(order)} ${dir}, rowid ASC`;
+  } else if (names.has("display_order")) {
+    orderSql = `"display_order" ASC, rowid ASC`;
+  } else {
+    orderSql = "rowid DESC";
+  }
+
+  const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${qi(table.name)} ${where}`)
+    .bind(...binds)
+    .first();
+  const { results } = await env.DB.prepare(
+    `SELECT rowid AS _rid, * FROM ${qi(table.name)} ${where} ORDER BY ${orderSql} LIMIT ? OFFSET ?`
+  )
+    .bind(...binds, limit, offset)
+    .all();
+
+  return { table: table.name, total: total ? total.n : 0, limit, offset, rows: results };
+}
+
+async function fetchRow(env, table, rid) {
+  return env.DB.prepare(`SELECT rowid AS _rid, * FROM ${qi(table)} WHERE rowid = ?`).bind(rid).first();
+}
+
+async function routeInsert(env, me, body) {
+  const table = await getTable(env, me, body.table, "add");
+  const values = buildValues(table, body.values || {}, "insert");
+  const cols = table.columns.map((c) => c.name);
+  const keys = Object.keys(values).filter((k) => cols.includes(k));
+
+  let sql;
+  if (keys.length === 0) {
+    sql = `INSERT INTO ${qi(table.name)} DEFAULT VALUES`;
+  } else {
+    sql = `INSERT INTO ${qi(table.name)} (${keys.map(qi).join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`;
+  }
+  const res = await env.DB.prepare(sql)
+    .bind(...keys.map((k) => values[k]))
+    .run();
+  const rid = res.meta && res.meta.last_row_id;
+  const row = rid ? await fetchRow(env, table.name, rid) : null;
+  return { ok: true, row };
+}
+
+async function routeUpdate(env, me, body) {
+  const table = await getTable(env, me, body.table, "edit");
+  const rid = Number(body.rid);
+  if (!Number.isInteger(rid)) throw new HttpError(400, "Identifiant de ligne manquant.");
+  const values = buildValues(table, body.values || {}, "update");
+  const touch = values.__touch;
+  delete values.__touch;
+  const keys = Object.keys(values);
+  if (!keys.length && !touch) throw new HttpError(400, "Rien à modifier.");
+
+  const sets = keys.map((k) => `${qi(k)} = ?`);
+  if (touch) sets.push(`"updated_at" = datetime('now')`);
+  const res = await env.DB.prepare(`UPDATE ${qi(table.name)} SET ${sets.join(", ")} WHERE rowid = ?`)
+    .bind(...keys.map((k) => values[k]), rid)
+    .run();
+  if (res.meta && res.meta.changes === 0) throw new HttpError(404, "Ligne introuvable.");
+  return { ok: true, row: await fetchRow(env, table.name, rid) };
+}
+
+async function routeDelete(env, me, url) {
+  const table = await getTable(env, me, url.searchParams.get("table"), "delete");
+  const rid = Number(url.searchParams.get("rid"));
+  if (!Number.isInteger(rid)) throw new HttpError(400, "Identifiant de ligne manquant.");
+  const res = await env.DB.prepare(`DELETE FROM ${qi(table.name)} WHERE rowid = ?`).bind(rid).run();
+  if (res.meta && res.meta.changes === 0) throw new HttpError(404, "Ligne introuvable.");
+  return { ok: true };
+}
+
+async function routeExport(env, me) {
+  const tables = await listTables(env, me);
+  const data = {};
+  for (const t of tables) {
+    const { results } = await env.DB.prepare(`SELECT * FROM ${qi(t.name)}`).all();
+    data[t.name] = results;
+  }
+  return { exported_at: new Date().toISOString(), tables: data };
+}
+
+async function readBody(request) {
+  try {
+    const b = await request.json();
+    if (!b || typeof b !== "object") throw new Error();
+    return b;
+  } catch {
+    throw new HttpError(400, "Corps JSON invalide.");
+  }
+}
+
+async function handleAdmin(request, env, url, cors) {
+  try {
+    const me = await getSession(request, env);
+    if (!me) {
+      return respond({ error: "Session expirée : déverrouille avec ton appareil." }, 401, cors);
+    }
+
+    const path = url.pathname.replace(/\/+$/, "");
+    const method = request.method;
+
+    if (path === "/api/admin/ping" && method === "GET") return respond({ ok: true }, 200, cors);
+    if (path === "/api/admin/schema" && method === "GET") return respond(await routeSchema(env, me), 200, cors);
+    if (path === "/api/admin/export" && method === "GET") return respond(await routeExport(env, me), 200, cors);
+    if (path === "/api/admin/members" || path.startsWith("/api/admin/members/")) {
+      if (!me.root) return respond({ error: "Réservé au Root." }, 403, cors);
+      const [data, status] = await handleMembers(request, env, url, me);
+      return respond(data, status, cors);
+    }
+    if (path === "/api/admin/rows") {
+      if (method === "GET") return respond(await routeRows(env, me, url), 200, cors);
+      if (method === "POST") return respond(await routeInsert(env, me, await readBody(request)), 201, cors);
+      if (method === "PATCH") return respond(await routeUpdate(env, me, await readBody(request)), 200, cors);
+      if (method === "DELETE") return respond(await routeDelete(env, me, url), 200, cors);
+    }
+    return respond({ error: "Route admin inconnue." }, 404, cors);
+  } catch (err) {
+    if (err instanceof HttpError) return respond({ error: err.message }, err.status, cors);
+    const friendly = friendlyDbError(err);
+    if (friendly) return respond({ error: friendly }, 400, cors);
+    return respond({ error: "Erreur serveur.", detail: String(err && err.message ? err.message : err) }, 500, cors);
+  }
+}
+
+// ===== auth.js =====
+/**
+ * Furnality Studio — accès au dashboard par passkey (Touch ID, Face ID, Windows Hello, clé de sécurité).
+ *  - Aucun mot de passe n'ouvre le dashboard : le champ mot de passe est un piège.
+ *  - 3 essais = appareil (identifiant navigateur + IP) sur liste noire.
+ * Variables Cloudflare :
+ *  ADMIN_ORIGIN  (texte)  adresse de la page admin, ex. https://mon-admin.pages.dev
+ *  ENROLL_CODE   (secret) code TEMPORAIRE pour enregistrer un appareil, à supprimer ensuite
+ */
+const AUTH_MAX_TRIES = 3;
+const AUTH_SESSION_MS = 8 * 60 * 60 * 1000; // durée maximale
+const AUTH_IDLE_MS = 30 * 60 * 1000; // la page, elle, coupe après 15 min
+const AUTH_INVITE_MS = 24 * 60 * 60 * 1000;
+const CATEGORIES = ["zap_", "news_", "rad_", "rff_", "cran_", "footer_links"];
+const ACTIONS = ["add", "edit", "delete"];
+const AUTH_CHALLENGE_MS = 2 * 60 * 1000;
+let authReady = false;
+
+const authEnc = new TextEncoder();
+const b64u = (buf) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = (s) => Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const sha256 = async (data) =>
+  new Uint8Array(await crypto.subtle.digest("SHA-256", typeof data === "string" ? authEnc.encode(data) : data));
+const randomToken = () => b64u(crypto.getRandomValues(new Uint8Array(32)));
+const sameBytes = (a, b) => a.length === b.length && a.reduce((d, x, i) => d | (x ^ b[i]), 0) === 0;
+
+function authReply(data, status, cors) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors },
+  });
+}
+
+// Tables adm_* : créées automatiquement, et invisibles depuis le dashboard.
+async function authTables(env) {
+  if (authReady) return;
+  await env.DB.batch(
+    [
+      "CREATE TABLE IF NOT EXISTS adm_profiles (id INTEGER PRIMARY KEY, name TEXT NOT NULL, is_root INTEGER NOT NULL DEFAULT 0, perms TEXT NOT NULL DEFAULT '{}')",
+      "INSERT OR IGNORE INTO adm_profiles (id, name, is_root) VALUES (1, 'Root', 1)",
+      "CREATE TABLE IF NOT EXISTS adm_keys (id TEXT PRIMARY KEY, profile_id INTEGER NOT NULL, name TEXT, public_key TEXT NOT NULL, alg INTEGER NOT NULL, counter INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP)",
+      "CREATE TABLE IF NOT EXISTS adm_invites (hash TEXT PRIMARY KEY, profile_id INTEGER NOT NULL, expires INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS adm_challenges (value TEXT PRIMARY KEY, kind TEXT NOT NULL, expires INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS adm_logins (hash TEXT PRIMARY KEY, device_id TEXT NOT NULL, expires INTEGER NOT NULL, seen INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS adm_blocks (key TEXT PRIMARY KEY, fails INTEGER NOT NULL, updated_at TEXT)",
+    ].map((sql) => env.DB.prepare(sql))
+  );
+  authReady = true;
+}
+
+// ---------- Liste noire ----------
+async function blockKeys(request, device) {
+  const ip = request.headers.get("CF-Connecting-IP") || "inconnue";
+  const keys = ["ip:" + b64u(await sha256(ip))];
+  if (typeof device === "string" && /^[\w-]{16,64}$/.test(device)) keys.push("dev:" + device);
+  return keys;
+}
+async function failCount(env, keys) {
+  const row = await env.DB.prepare(`SELECT MAX(fails) AS n FROM adm_blocks WHERE key IN (${keys.map(() => "?")})`)
+    .bind(...keys)
+    .first();
+  return (row && row.n) || 0;
+}
+async function addFail(env, keys) {
+  await env.DB.batch(
+    keys.map((k) =>
+      env.DB.prepare(
+        "INSERT INTO adm_blocks (key, fails, updated_at) VALUES (?, 1, datetime('now')) ON CONFLICT(key) DO UPDATE SET fails = fails + 1, updated_at = datetime('now')"
+      ).bind(k)
+    )
+  );
+  return failCount(env, keys);
+}
+
+// ---------- WebAuthn ----------
+async function newChallenge(env, kind) {
+  const value = randomToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM adm_challenges WHERE expires < ?").bind(Date.now()),
+    env.DB.prepare("INSERT INTO adm_challenges VALUES (?, ?, ?)").bind(value, kind, Date.now() + AUTH_CHALLENGE_MS),
+  ]);
+  return value;
+}
+
+// Vérifie le type, l'origine et le défi (à usage unique).
+async function checkClientData(env, raw, type, kind) {
+  const data = JSON.parse(new TextDecoder().decode(raw));
+  if (data.type !== type || data.origin !== env.ADMIN_ORIGIN) return false;
+  const used = await env.DB.prepare("DELETE FROM adm_challenges WHERE value = ? AND kind = ? AND expires >= ? RETURNING value")
+    .bind(String(data.challenge), kind, Date.now())
+    .first();
+  return !!used;
+}
+
+// Vérifie le site, la présence et la vérification biométrique / code de l'appareil.
+async function checkAuthData(env, authData) {
+  if (authData.length < 37) return false;
+  const rpHash = await sha256(new URL(env.ADMIN_ORIGIN).hostname);
+  return sameBytes(authData.slice(0, 32), rpHash) && (authData[32] & 0x05) === 0x05;
+}
+
+// Signature ECDSA : format DER (WebAuthn) vers format brut (WebCrypto).
+function derToRaw(der) {
+  let i = 2;
+  const read = () => {
+    const len = der[i + 1];
+    let n = der.slice(i + 2, i + 2 + len);
+    i += 2 + len;
+    while (n.length > 32) n = n.slice(1);
+    const out = new Uint8Array(32);
+    out.set(n, 32 - n.length);
+    return out;
+  };
+  return new Uint8Array([...read(), ...read()]);
+}
+
+function keyParams(alg) {
+  if (alg === -7) return { imp: { name: "ECDSA", namedCurve: "P-256" }, ver: { name: "ECDSA", hash: "SHA-256" } };
+  if (alg === -257) return { imp: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, ver: { name: "RSASSA-PKCS1-v1_5" } };
+  return null;
+}
+const importKey = (spki, alg) => crypto.subtle.importKey("spki", spki, keyParams(alg).imp, false, ["verify"]);
+
+async function verifyLogin(env, body) {
+  const device = await env.DB.prepare("SELECT * FROM adm_keys WHERE id = ?").bind(String(body.id)).first();
+  if (!device) return null;
+  const clientData = unb64u(body.clientData);
+  const authData = unb64u(body.authData);
+  if (!(await checkClientData(env, clientData, "webauthn.get", "login"))) return null;
+  if (!(await checkAuthData(env, authData))) return null;
+
+  let signature = unb64u(body.signature);
+  if (device.alg === -7) signature = derToRaw(signature);
+  const signed = new Uint8Array([...authData, ...(await sha256(clientData))]);
+  const key = await importKey(unb64u(device.public_key), device.alg);
+  if (!(await crypto.subtle.verify(keyParams(device.alg).ver, key, signature, signed))) return null;
+
+  const counter = new DataView(authData.buffer, authData.byteOffset + 33, 4).getUint32(0);
+  if ((counter || device.counter) && counter <= device.counter) return null; // passkey clonée
+  await env.DB.prepare("UPDATE adm_keys SET counter = ? WHERE id = ?").bind(counter, device.id).run();
+  return device;
+}
+
+// ---------- Utilisé par admin.js ----------
+const bearerHash = async (request) => b64u(await sha256((request.headers.get("Authorization") || "").replace(/^Bearer /, "").trim()));
+
+async function getSession(request, env) {
+  await authTables(env);
+  const hash = await bearerHash(request);
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    "SELECT p.id, p.name, p.is_root, p.perms, d.id AS device_id FROM adm_logins s JOIN adm_keys d ON d.id = s.device_id JOIN adm_profiles p ON p.id = d.profile_id WHERE s.hash = ? AND s.expires > ? AND s.seen > ?"
+  ).bind(hash, now, now - AUTH_IDLE_MS).first();
+  if (!row) return null;
+  await env.DB.prepare("UPDATE adm_logins SET seen = ? WHERE hash = ?").bind(now, hash).run();
+  return { id: row.id, name: row.name, deviceId: row.device_id, root: !!row.is_root, perms: JSON.parse(row.perms) };
+}
+
+// Ne garde que les catégories et actions connues.
+function cleanPerms(input) {
+  const out = {};
+  for (const c of CATEGORIES) if (Array.isArray(input?.[c])) out[c] = ACTIONS.filter((x) => input[c].includes(x));
+  return out;
+}
+
+async function newInvite(env, profileId) {
+  const code = randomToken();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM adm_invites WHERE profile_id = ? OR expires < ?").bind(profileId, Date.now()),
+    env.DB.prepare("INSERT INTO adm_invites VALUES (?, ?, ?)").bind(b64u(await sha256(code)), profileId, Date.now() + AUTH_INVITE_MS),
+  ]);
+  return code;
+}
+
+// Gestion des membres : réservée au Root (vérifié par admin.js). Renvoie [données, statut].
+async function handleMembers(request, env, url, me) {
+  const path = url.pathname.replace(/\/+$/, "").replace("/api/admin/members", "");
+  const method = request.method;
+  const id = url.searchParams.get("id");
+  const run = (sql, ...b) => env.DB.prepare(sql).bind(...b).run();
+  const body = method === "POST" || method === "PATCH" ? await request.json() : {};
+
+  if (path === "" && method === "GET") {
+    const [p, k] = await env.DB.batch([
+      env.DB.prepare("SELECT id, name, is_root, perms FROM adm_profiles ORDER BY id"),
+      env.DB.prepare("SELECT id, profile_id, name, created_at FROM adm_keys ORDER BY created_at"),
+    ]);
+    return [{ members: p.results.map((m) => ({ ...m, perms: JSON.parse(m.perms), devices: k.results.filter((d) => d.profile_id === m.id) })) }, 200];
+  }
+  if (path === "" && method === "POST") {
+    const name = String(body.name || "").trim().slice(0, 60);
+    if (!name) return [{ error: "Donne un nom au profil." }, 400];
+    const res = await run("INSERT INTO adm_profiles (name, perms) VALUES (?, ?)", name, JSON.stringify(cleanPerms(body.perms)));
+    return [{ code: await newInvite(env, res.meta.last_row_id) }, 201];
+  }
+  if (path === "" && method === "PATCH") {
+    await run("UPDATE adm_profiles SET perms = ? WHERE id = ? AND is_root = 0", JSON.stringify(cleanPerms(body.perms)), Number(body.id));
+    return [{ ok: true }, 200];
+  }
+  if (path === "" && method === "DELETE") {
+    const target = Number(id);
+    if (target === 1) return [{ error: "Le profil Root ne peut pas être supprimé." }, 400];
+    await env.DB.batch(
+      ["DELETE FROM adm_keys WHERE profile_id = ?", "DELETE FROM adm_invites WHERE profile_id = ?", "DELETE FROM adm_profiles WHERE id = ?"]
+        .map((sql) => env.DB.prepare(sql).bind(target))
+    );
+    return [{ ok: true }, 200];
+  }
+  if (path === "/invite" && method === "POST") {
+    const p = await env.DB.prepare("SELECT id FROM adm_profiles WHERE id = ?").bind(Number(body.id)).first();
+    return p ? [{ code: await newInvite(env, p.id) }, 201] : [{ error: "Profil introuvable." }, 404];
+  }
+  if (path === "/device" && method === "DELETE") {
+    if (id === me.deviceId) return [{ error: "Tu ne peux pas retirer l'appareil que tu utilises." }, 400];
+    await run("DELETE FROM adm_keys WHERE id = ?", String(id));
+    return [{ ok: true }, 200];
+  }
+  if (path === "/blocks" && method === "DELETE") {
+    await run("DELETE FROM adm_blocks");
+    return [{ ok: true }, 200];
+  }
+  return [{ error: "Route inconnue." }, 404];
+}
+
+// ---------- Routes /api/auth/* ----------
+async function handleAuth(request, env, url, cors) {
+  try {
+    if (!env.ADMIN_ORIGIN) return authReply({ error: "Variable ADMIN_ORIGIN manquante." }, 503, cors);
+    if (request.headers.get("Origin") !== env.ADMIN_ORIGIN) return authReply({ error: "Origine refusée." }, 403, cors);
+    if (request.method !== "POST") return authReply({ error: "Méthode non autorisée." }, 405, cors);
+    await authTables(env);
+    const body = await request.json();
+    const path = url.pathname.replace(/\/+$/, "").replace("/api/auth/", "");
+    const keys = await blockKeys(request, body.device);
+    const blocked = (await failCount(env, keys)) >= AUTH_MAX_TRIES;
+    const refuseBlocked = () => authReply({ error: "Cet appareil est bloqué.", blocked: true }, 403, cors);
+
+    if (path === "logout") {
+      await env.DB.prepare("DELETE FROM adm_logins WHERE hash = ?").bind(await bearerHash(request)).run();
+      return authReply({ ok: true }, 200, cors);
+    }
+
+    if (path === "status") return authReply({ blocked }, 200, cors);
+
+    // Le piège : le mot de passe n'est ni envoyé, ni lu, ni comparé.
+    if (path === "password") {
+      if (blocked) return refuseBlocked();
+      const n = await addFail(env, keys);
+      if (n >= AUTH_MAX_TRIES) return refuseBlocked();
+      return authReply({ error: "Mot de passe incorrect.", left: AUTH_MAX_TRIES - n }, 401, cors);
+    }
+
+    // Connexion par passkey : toujours possible, même après blocage (impossible à deviner).
+    if (path === "login/options") {
+      return authReply({ challenge: await newChallenge(env, "login") }, 200, cors);
+    }
+    if (path === "login/verify") {
+      const device = await verifyLogin(env, body);
+      if (!device) return authReply({ error: "Appareil non reconnu." }, 401, cors);
+      const token = randomToken();
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM adm_logins WHERE expires < ?").bind(Date.now()),
+        env.DB.prepare("INSERT INTO adm_logins VALUES (?, ?, ?, ?)").bind(b64u(await sha256(token)), device.id, Date.now() + AUTH_SESSION_MS, Date.now()),
+        env.DB.prepare(`DELETE FROM adm_blocks WHERE key IN (${keys.map(() => "?")})`).bind(...keys),
+      ]);
+      return authReply({ token }, 200, cors);
+    }
+
+    // Enregistrement d'un appareil : uniquement tant que ENROLL_CODE existe.
+    if (path === "register/options" || path === "register/verify") {
+      if (blocked) return refuseBlocked();
+      const code = String(body.code || "");
+      const hash = b64u(await sha256(code));
+      const invite = await env.DB.prepare("SELECT profile_id FROM adm_invites WHERE hash = ? AND expires > ?").bind(hash, Date.now()).first();
+      const expected = String(env.ENROLL_CODE || "");
+      const isRoot = expected.length >= 20 && sameBytes(await sha256(code), await sha256(expected));
+      if (!invite && !isRoot) {
+        await addFail(env, keys);
+        return authReply({ error: "Code ou invitation refusé." }, 401, cors);
+      }
+      if (path === "register/options") return authReply({ challenge: await newChallenge(env, "register") }, 200, cors);
+
+      const alg = Number(body.alg);
+      const ok =
+        keyParams(alg) &&
+        (await checkClientData(env, unb64u(body.clientData), "webauthn.create", "register")) &&
+        (await checkAuthData(env, unb64u(body.authData)));
+      if (!ok) return authReply({ error: "Enregistrement invalide." }, 400, cors);
+      await importKey(unb64u(body.publicKey), alg); // refuse une clé illisible
+      // Invitation à usage unique : consommée ici.
+      if (invite && !(await env.DB.prepare("DELETE FROM adm_invites WHERE hash = ? RETURNING hash").bind(hash).first())) {
+        return authReply({ error: "Invitation déjà utilisée." }, 401, cors);
+      }
+      await env.DB.prepare("INSERT INTO adm_keys (id, profile_id, name, public_key, alg) VALUES (?, ?, ?, ?, ?)")
+        .bind(String(body.id), invite ? invite.profile_id : 1, String(body.name || "Appareil").slice(0, 60), String(body.publicKey), alg)
+        .run();
+      return authReply({ ok: true }, 201, cors);
+    }
+    return authReply({ error: "Route inconnue." }, 404, cors);
+  } catch (err) {
+    console.error("Auth error:", err);
+    return authReply({ error: "Requête refusée." }, 400, cors);
+  }
+}
