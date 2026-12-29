@@ -1,0 +1,8 @@
+[
+  {"nom":"Prénom Nom","pseudo":"Pseudo 1","role":"Direction du studio","bio":"Responsable de la ligne éditoriale et des relations avec les chaînes.","exemple":true},
+  {"nom":"Prénom Nom","pseudo":"Pseudo 2","role":"Réalisation","bio":"Mise en scène, tournage et supervision du montage.","exemple":true},
+  {"nom":"Prénom Nom","pseudo":"Pseudo 3","role":"Motion design","bio":"Génériques, habillages et animations.","exemple":true},
+  {"nom":"Prénom Nom","pseudo":"Pseudo 4","role":"Écriture","bio":"Scénarios, formats et textes d'antenne.","exemple":true},
+  {"nom":"Prénom Nom","pseudo":"Pseudo 5","role":"Son","bio":"Prise de son, mixage et musiques.","exemple":true},
+  {"nom":"Prénom Nom","pseudo":"Pseudo 6","role":"Production","bio":"Planning, budgets et suivi de livraison.","exemple":true}
+]
