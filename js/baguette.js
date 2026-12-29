@@ -1,31 +1,24 @@
 /* ============================================================
-   STUDIO BAGUETTE — script (dépôt Asset : js/baguette.js)
+   STUDIO BAGUETTE — script (js/baguette.js)
    CONFIGURATION : le seul bloc à modifier
    ============================================================ */
 var CFG={
   ASSET:"https://raw.githack.com/FurnalityNetwork/Asset/main",   /* racine du dépôt Asset */
   API:"https://furnality-api.darkeoftime.workers.dev",             /* Worker Furnality (liens du pied de page : table footer_links) */
   MENTIONS_URL:"https://furnality.pages.dev/legacy/mentions-legales", /* mentions légales : celles de Furnality */
-  FORM_ENDPOINT:"",   /* adresse d'un Worker qui transmet la demande à Discord (le webhook reste SECRET dans le Worker). Vide = message à copier. */
-  CONTACT_HINT:"Envoie le message ci-dessous au Studio Baguette via Discord."
+  FORM_ENDPOINT:"/api/contact", /* envoi par e-mail (voir _worker.js) */
+  CONTACT_HINT:"Envoie le message ci-dessous au Studio Baguette."
 };
-CFG.DATA=CFG.ASSET+"/Assets/BAGUETTE/data/";
+CFG.DATA="/data/";
 (function(){
 "use strict";
 var $=function(s,r){return (r||document).querySelector(s)},$$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
 var STATUTS={en_cours:"En cours",termine:"Terminé",a_venir:"À venir"};
 function esc(t){return String(t==null?"":t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
-function load(n){return fetch(CFG.DATA+n+".json").then(function(r){if(!r.ok)throw new Error(n);return r.json()})}
+function getJson(u){return fetch(u).then(function(r){if(!r.ok)throw new Error(u);return r.json()})}
+function load(n){return getJson("/api/sb/"+n).catch(function(){return getJson(CFG.DATA+n+".json")})}  /* D1, sinon JSON de secours */
 function fdate(d){var x=new Date(d+"T12:00:00");return isNaN(x)?d:x.toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"})}
 function initials(t){return t.split(/\s+/).filter(Boolean).slice(0,2).map(function(w){return w[0]}).join("").toUpperCase()||"SB"}
-
-/* ---- Thème ---- */
-var root=document.documentElement,tb=$("#themeBtn");
-function dark(){var t=root.getAttribute("data-theme");return t?t==="dark":matchMedia("(prefers-color-scheme:dark)").matches}
-function paintBtn(){if(tb){tb.textContent=dark()?"Clair":"Sombre";tb.setAttribute("aria-label",dark()?"Passer au thème clair":"Passer au thème sombre")}}
-try{var st=localStorage.getItem("sb_theme");if(st)root.setAttribute("data-theme",st)}catch(e){}
-paintBtn();
-if(tb)tb.addEventListener("click",function(){var n=dark()?"light":"dark";root.setAttribute("data-theme",n);try{localStorage.setItem("sb_theme",n)}catch(e){}paintBtn()});
 
 /* ---- Menu mobile ---- */
 var bg=$("#burger"),nav=$("#nav");
@@ -34,7 +27,7 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape"&&nav&&nav.cl
 
 /* ---- Cartes ---- */
 function card(p,i){
-  return '<a class="card rv" href="production.html?id='+encodeURIComponent(p.id)+'">'
+  return '<a class="card rv" href="/production.html?id='+encodeURIComponent(p.id)+'">'
    +'<div class="poster t'+(i%6+1)+'" aria-hidden="true"><span class="tag">'+esc(p.type)+'</span><span class="big">'+esc(p.titre)+'</span></div>'
    +'<div class="card-body"><h3>'+esc(p.titre)+'</h3><div class="meta"><span>'+esc(p.chaine)+'</span><span>'+esc(p.annee)+'</span>'
    +'<span class="status '+esc(p.statut)+'">'+esc(STATUTS[p.statut]||p.statut)+'</span></div></div></a>';
@@ -90,14 +83,14 @@ if(page==="production"){
   var id=new URLSearchParams(location.search).get("id");
   load("productions").then(function(P){
     var i=P.findIndex(function(p){return p.id===id}),p=P[i];
-    if(!p){$("#fiche").innerHTML='<div class="empty">Production introuvable. <a href="productions.html">Voir toutes les productions</a></div>';return}
+    if(!p){$("#fiche").innerHTML='<div class="empty">Production introuvable. <a href="/productions.html">Voir toutes les productions</a></div>';return}
     document.title=p.titre+" — Studio Baguette";
     var liens=(p.liens||[]).map(function(l){return '<a class="btn ghost" href="'+esc(l.url)+'" rel="noopener">'+esc(l.label)+'</a>'}).join("");
     $("#fiche").innerHTML='<div><div class="poster t'+(i%6+1)+'" role="img" aria-label="Affiche typographique de '+esc(p.titre)+'"><span class="tag">'+esc(p.type)+'</span><span class="big">'+esc(p.titre)+'</span></div></div>'
-     +'<div><a class="back" href="productions.html">← Toutes les productions</a><span class="eyebrow">'+esc(p.type)+' · '+esc(p.chaine)+'</span><h1>'+esc(p.titre)+'</h1><p class="lead">'+esc(p.synopsis)+'</p>'
+     +'<div><a class="back" href="/productions.html">← Toutes les productions</a><span class="eyebrow">'+esc(p.type)+' · '+esc(p.chaine)+'</span><h1>'+esc(p.titre)+'</h1><p class="lead">'+esc(p.synopsis)+'</p>'
      +'<dl class="facts"><div><dt>Statut</dt><dd><span class="status '+esc(p.statut)+'">'+esc(STATUTS[p.statut])+'</span></dd></div><div><dt>Diffusion</dt><dd>'+esc(p.chaine)+'</dd></div><div><dt>Année</dt><dd>'+esc(p.annee)+'</dd></div><div><dt>Format</dt><dd>'+esc(p.episodes||"—")+'</dd></div>'
      +'<div><dt>Équipe</dt><dd>'+(p.equipe||[]).map(esc).join("<br>")+'</dd></div></dl>'
-     +'<div class="btn-row">'+liens+'<a class="btn" href="contact.html">Un projet similaire ?</a></div></div>';
+     +'<div class="btn-row">'+liens+'<a class="btn" href="/contact.html">Un projet similaire ?</a></div></div>';
   }).catch(function(){fail($("#fiche"))});
 }
 
@@ -117,12 +110,12 @@ if(page==="contact"){
     var err=$("#formErr");err.textContent="";
     if(d.website){return}                         /* piège à robots */
     if(Date.now()-t0<4000){err.textContent="Un instant… relis ton message puis renvoie-le.";return}
-    if(!d.nom||!d.contact||!d.projet||!d.message){err.textContent="Merci de remplir les champs obligatoires (*).";return}
+    if(!d.nom||!/^\S+@\S+\.\S+$/.test(d.contact)||!d.projet||!d.message){err.textContent="Merci de remplir les champs obligatoires (*), avec un e-mail valide.";return}
     var text="Demande de production — Studio Baguette\nNom : "+d.nom+"\nContact : "+(d.contact||"—")+"\nChaîne / projet : "+d.projet+"\nType : "+d.type+"\nBudget indicatif : "+(d.budget||"—")+"\nDélai : "+(d.delai||"—")+"\n\n"+d.message;
     var btn=form.querySelector("button[type=submit]");btn.disabled=true;
     function done(ok){
       form.hidden=true;var n=$("#result");n.hidden=false;
-      if(ok){n.className="notice ok";n.innerHTML="<h2>Demande envoyée</h2><p>Merci ! Le studio revient vers toi dès que possible.</p><p><a class=\"btn\" href=\"index.html\">Retour à l'accueil</a></p>"}
+      if(ok){n.className="notice ok";n.innerHTML="<h2>Demande envoyée</h2><p>Merci ! Le studio revient vers toi dès que possible.</p><p><a class=\"btn\" href=\"/\">Retour à l'accueil</a></p>"}
       else{n.className="notice";n.innerHTML="<h2>Prêt à envoyer</h2><p>"+esc(cfg.CONTACT_HINT||"")+"</p><label class=\"f\" for=\"out\">Ton message</label><textarea id=\"out\" readonly></textarea><div class=\"btn-row\"><button class=\"btn\" id=\"copy\" type=\"button\">Copier le message</button></div>";
         $("#out").value=text;$("#copy").addEventListener("click",function(){$("#out").select();try{navigator.clipboard.writeText(text)}catch(x){document.execCommand("copy")}this.textContent="Copié ✓"})}
       n.scrollIntoView({behavior:"smooth",block:"center"});
