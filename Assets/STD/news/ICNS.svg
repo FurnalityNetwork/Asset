@@ -1,0 +1,30 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" id="Calque_1" data-name="Calque 1" viewBox="0 0 83.75 73.98" width="83.75" height="73.9800033569336">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: url(#Dégradé_sans_nom_10-2);
+      }
+
+      .cls-1, .cls-2 {
+        stroke-width: 0px;
+      }
+
+      .cls-2 {
+        fill: url(#Dégradé_sans_nom_10);
+      }
+    </style>
+    <linearGradient id="Dégradé_sans_nom_10" data-name="Dégradé sans nom 10" x1="44.36" y1="16343.18" x2="44.36" y2="16288.39" gradientTransform="translate(0 16352.68) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff1d25"/>
+      <stop offset="1" stop-color="#ff007f"/>
+    </linearGradient>
+    <linearGradient id="Dégradé_sans_nom_10-2" data-name="Dégradé sans nom 10" x1="22.14" y1="16308.74" x2="22.14" xlink:href="#Dégradé_sans_nom_10"/>
+  </defs>
+  <g id="Calque_1-2" data-name="Calque 1">
+    <g>
+      <polygon class="cls-2" points="28.43 9.49 11.99 9.49 60.28 64.29 76.73 64.29 28.43 9.49"/>
+      <path class="cls-1" d="M22.14,43.93h0c-5.61,0-10.16,4.56-10.16,10.18h0c0,5.62,4.55,10.18,10.16,10.18h0c5.61,0,10.16-4.56,10.16-10.18h0c0-5.62-4.55-10.18-10.16-10.18Z"/>
+    </g>
+  </g>
+</svg>
